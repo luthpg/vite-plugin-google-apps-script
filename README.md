@@ -76,6 +76,7 @@ export default defineConfig({
         // Specifying `includes` or `excludes` switches to per-module `transform` filtering.
         // includes: [/\.([cm]?js|[cm]?ts|jsx|tsx)$/],
         // excludes: [/src\/keep-url\.ts$/],
+        // Custom function `urlPattern` should be idempotent in the default two-stage chunk mode.
         urlPattern: /\b(?:https?:\/\/|ftp:\/\/|blob:|data:[^'")\s]+|\/\/)[\w/:%#$&?()~.=+\-{}]+/gi, // Default URL regex
       },
 

@@ -76,6 +76,7 @@ export default defineConfig({
         // いずれかを指定するとモジュール単位の `transform` 処理に切り替わります
         // includes: [/\.([cm]?js|[cm]?ts|jsx|tsx)$/],
         // excludes: [/src\/keep-url\.ts$/],
+        // 関数型の `urlPattern` はデフォルトの 2 段階チャンクモードでは冪等（同じ結果に対して再適用しても不変）であることを推奨します
         urlPattern: /\b(?:https?:\/\/|ftp:\/\/|blob:|data:[^'")\s]+|\/\/)[\w/:%#$&?()~.=+\-{}]+/gi, // デフォルトのURL正規表現
       },
 

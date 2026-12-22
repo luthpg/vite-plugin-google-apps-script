@@ -10,7 +10,8 @@ export type Options = {
   /**
    * Replace URL-like substrings with empty string.
    * - if RegExp: all matches are replaced with ''.
-   * - If function: receives the original string and returns the sanitized string.
+   * - If function: receives the original string and returns the sanitized string
+   *   (should be idempotent in the default two-stage chunk mode).
    */
   urlPattern?: UrlPattern;
 };

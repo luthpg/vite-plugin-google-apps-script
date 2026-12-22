@@ -85,7 +85,8 @@ function stripUrlsFromCode(
   parse: (input: string) => unknown,
   urlPattern: UrlPattern | undefined,
   sourceFileName: string,
-): { code: string; map: ReturnType<MagicString['generateMap']> } | null {
+  includeMap = true,
+): { code: string; map: ReturnType<MagicString['generateMap']> | null } | null {
   if (!code.includes('`')) return null;
   if (urlPattern == null && !DEFAULT_URL_PRECHECK_REGEX.test(code)) {
     return null;
@@ -166,7 +167,9 @@ function stripUrlsFromCode(
 
   return {
     code: s.toString(),
-    map: s.generateMap({ hires: 'boundary', source: sourceFileName }),
+    map: includeMap
+      ? s.generateMap({ hires: 'boundary', source: sourceFileName })
+      : null,
   };
 }
 
@@ -178,7 +181,6 @@ export function stripUrlsInTemplates(options: Options = {}): Plugin {
       name: 'vite:strip-urls-in-templates',
       apply: 'build',
       renderChunk: {
-        order: 'post',
         filter: {
           code: '`',
         },
@@ -190,6 +192,21 @@ export function stripUrlsInTemplates(options: Options = {}): Plugin {
             chunk.fileName,
           );
         },
+      },
+      generateBundle(_outputOptions, outputBundle) {
+        for (const output of Object.values(outputBundle)) {
+          if (output.type !== 'chunk') continue;
+          const result = stripUrlsFromCode(
+            output.code,
+            (input) => this.parse(input),
+            urlPattern,
+            output.fileName,
+            false,
+          );
+          if (result != null) {
+            output.code = result.code;
+          }
+        }
       },
     };
   }

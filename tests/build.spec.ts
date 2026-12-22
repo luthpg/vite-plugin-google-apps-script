@@ -28,7 +28,7 @@ function virtualFsPlugin(files: VirtualFiles): Plugin {
 }
 
 describe('Vite 8 (Rolldown) 実ビルド統合テスト', () => {
-  it('デフォルト設定で Rolldown エラーなくビルドでき、src/・node_modules・定数畳み込みのテンプレート URL 除去とスクリプトレット変換が行われること', async () => {
+  it('デフォルト設定で Rolldown エラーなくビルドでき、静的テンプレート・動的テンプレート・node_modules・Terser 定数畳み込みの URL 除去とスクリプトレット変換が行われること', async () => {
     const logs: Array<{ level: string; message: string }> = [];
     const files: VirtualFiles = {
       '/virtual/entry.ts': `
@@ -40,10 +40,11 @@ describe('Vite 8 (Rolldown) 実ビルド統合テスト', () => {
          */
         export function run(code: number, flag: boolean): string {
           const scriptlet = "<?!= serverValue ?>";
+          const staticTpl = \`https://static.example.com/page\`;
           const folded = \`\${BASE_URL}/api/\${code}\`;
-          const dynamic = \`https://app.example.com/docs/\${code}?q=\${flag ? "http://inner.example.com" : "ok"}\`;
+          const concatTpl = \`outer https://app.example.com/docs \${flag ? "http://inner.example.com" : "ok"}\`;
           const normalUrl = "https://keep-me.example.com/v1";
-          return [usedLibError(code), folded, dynamic, normalUrl, scriptlet].join('|');
+          return [usedLibError(code), staticTpl, folded, concatTpl, normalUrl, scriptlet].join('|');
         }
         console.log(run(1, true));
       `,
@@ -85,7 +86,8 @@ describe('Vite 8 (Rolldown) 実ビルド統合テスト', () => {
       throw new Error('Expected JS output chunk');
     }
 
-    // テンプレートリテラル内 URL（src / node_modules / Terser 定数畳み込み）がすべて除去されていること
+    // テンプレートリテラル内 URL（静的 / 動的 / node_modules / Terser 定数畳み込み）がすべて除去されていること
+    expect(jsChunk.code).not.toContain('https://static.example.com');
     expect(jsChunk.code).not.toContain('https://vuejs.org/error-reference/');
     expect(jsChunk.code).not.toContain('https://folded.example.com');
     expect(jsChunk.code).not.toContain('https://app.example.com/docs');
@@ -133,12 +135,9 @@ describe('Vite 8 (Rolldown) 実ビルド統合テスト', () => {
   it('generateBundle(order: post) を持つ singlefile 相当プラグインと併用しても変換済みコードがインライン化されること', async () => {
     const files: VirtualFiles = {
       '/virtual/entry.ts': `
-        export function main(id: string) {
-          const s = "<?!= injected ?>";
-          const u = \`https://example.com/help/\${id}\`;
-          return [s, u];
-        }
-        console.log(main('42'));
+        const s = "<?!= injected ?>";
+        const u = \`visit https://example.com/help\`;
+        console.log(s, u);
       `,
     };
 
@@ -259,5 +258,40 @@ describe('Vite 8 (Rolldown) 実ビルド統合テスト', () => {
 
     expect(jsChunk.code).not.toContain('https://app-only.example.com/');
     expect(jsChunk.code).toContain('https://lib-kept.example.com/');
+  });
+
+  it('Terser 有効時でもカスタム urlPattern が静的テンプレートリテラルに適用されること', async () => {
+    const files: VirtualFiles = {
+      '/virtual/entry.ts': `
+        const token = \`token=custom-secret\`;
+        const normal = "token=custom-secret";
+        console.log(token, normal);
+      `,
+    };
+
+    const result = await build({
+      logLevel: 'silent',
+      build: {
+        write: false,
+        rolldownOptions: {
+          input: '/virtual/entry.ts',
+        },
+      },
+      plugins: [
+        virtualFsPlugin(files),
+        gas({
+          url: { urlPattern: /custom-secret/g },
+        }),
+      ],
+    });
+
+    const outputs = getOutputs(result);
+    const jsChunk = outputs.find((item) => item.type === 'chunk');
+    if (jsChunk == null || jsChunk.type !== 'chunk') {
+      throw new Error('Expected JS output chunk');
+    }
+
+    expect(jsChunk.code).toContain('"token="');
+    expect(jsChunk.code).toContain('"token=custom-secret"');
   });
 });

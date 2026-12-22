@@ -12,7 +12,7 @@ GoogleAppsScript の `HtmlService` 向け Vite プラグイン（`@google/clasp`
 
 - **Terser による圧縮設定**: テンプレートリテラル内の改行を維持するため、デフォルトのミニファイア（`esbuild` / `oxc`）ではなく `terser` を使って圧縮
 - **テンプレートリテラル内の URL 削除**: Rollup / Rolldown 組み込みの AST パーサー（`this.parse`）と `magic-string` により、GoogleAppsScript へのデプロイ時に問題を引き起こす可能性のあるテンプレート内 URL を削除
-  - デフォルト（`includes`・`excludes` 未指定時）では Tree-shaking および Terser 圧縮後の最終チャンクに対して `renderChunk`（`order: 'post'`、`generateBundle` より前）で 1 回だけ一括処理します。`transform` で `node_modules` を全件パースするコストを削減しつつ、成果物のテンプレートリテラルに残存する `node_modules` 由来や Terser 定数畳み込み後の URL まで確実に除去します。
+  - デフォルト（`includes`・`excludes` 未指定時）ではチャンク単位で 2 段階処理を行います。まず `renderChunk`（Tree-shaking 後・Terser 前）で静的テンプレートやカスタム `urlPattern` を含めて除去し、続けて `generateBundle`（Terser 後・`vite-plugin-singlefile` 前）の軽量セーフティパスで Terser の定数畳み込みにより新たに生成されたテンプレート内 URL も確実に除去します。`transform` で `node_modules` を全件パースするコストを削減しつつ、成果物への URL 混入を完全に防ぎます。
   - `includes` または `excludes` を明示指定した場合は、Rolldown Hook Filter 付きのモジュール単位 `transform` モードに自動切替され、特定ファイルの URL 保護や明示除外が行えます。
 - **コードパターンの置換**: GoogleAppsScript へのデプロイ時に影響する可能性のある表現を削除・修正:
   - JSDoc コメントの削除

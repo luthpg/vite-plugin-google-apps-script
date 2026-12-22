@@ -116,13 +116,51 @@ describe('enforceTerser plugin', () => {
 });
 
 describe('stripUrlsInTemplates plugin', () => {
-  it('デフォルトでは renderChunk フックのみ定義され Hook Filter が設定されること', () => {
+  it('デフォルトでは renderChunk と generateBundle が定義され transform が未定義であること', () => {
     const plugin = stripUrlsInTemplates();
     expect(plugin.name).toBe('vite:strip-urls-in-templates');
     expect(plugin.apply).toBe('build');
     expect(plugin.renderChunk).toBeDefined();
+    expect(plugin.generateBundle).toBeDefined();
     expect(plugin.transform).toBeUndefined();
     expect(getHookFilter(plugin.renderChunk)).toEqual({ code: '`' });
+  });
+
+  it('デフォルトの generateBundle は bundle 再代入を行わず OutputAsset をスキップして残存テンプレート URL を除去すること', () => {
+    const plugin = stripUrlsInTemplates();
+    const generateBundle = getHookHandler(plugin.generateBundle);
+    const rawBundle: Record<string, unknown> = {
+      'index.html': {
+        type: 'asset',
+        fileName: 'index.html',
+        source: '`<https://asset.example.com>`',
+      },
+      'assets/index.js': {
+        type: 'chunk',
+        fileName: 'assets/index.js',
+        code: `const t=\`https://folded.example.com/api/\${e}\`;`,
+      },
+    };
+    const setTrap = vi.fn(() => {
+      throw new Error('This plugin assigns to bundle variable.');
+    });
+    const proxyBundle = new Proxy(rawBundle, { set: setTrap });
+
+    expect(() =>
+      generateBundle.call(
+        { parse: (input: string) => parseAst(input) } as never,
+        {} as never,
+        proxyBundle as never,
+        false,
+      ),
+    ).not.toThrow();
+    expect(setTrap).not.toHaveBeenCalled();
+    expect((rawBundle['assets/index.js'] as { code: string }).code).toBe(
+      `const t=\`\${e}\`;`,
+    );
+    expect((rawBundle['index.html'] as { source: string }).source).toBe(
+      '`<https://asset.example.com>`',
+    );
   });
 
   it('includes / excludes 指定時は transform フックへ切り替わること', () => {

@@ -1,4 +1,3 @@
-import type { OutputChunk } from 'rollup';
 import type { PluginOption } from 'vite';
 
 export type ReplaceRule =
@@ -52,30 +51,29 @@ export const replaceParticularExpression = (
   options?: Options,
 ): PluginOption => {
   const mergedOptions: Required<Options> = { ...defaultOptions, ...options };
+  const configs = [...mergedOptions.replaceRules];
+  if (mergedOptions.useDefault !== false) {
+    configs.push(...presetReplaceRules);
+  }
+
   return {
     name: pluginName,
     apply: 'build',
     enforce: 'post',
     generateBundle(_outputOptions, outputBundle) {
-      const chunkNames = Object.keys(outputBundle);
-      chunkNames.forEach((chunkName) => {
-        const chunk = outputBundle[chunkName] as OutputChunk;
-        const configs = [...mergedOptions.replaceRules];
-        mergedOptions.useDefault !== false &&
-          configs.push(...presetReplaceRules);
-        configs.forEach(({ from, to, replacer }) => {
-          const isMatch =
-            typeof from === 'string'
-              ? chunk.code.indexOf(from) !== -1
-              : from.test(chunk.code);
-          if (isMatch) {
-            if (replacer != null)
-              chunk.code = chunk.code.replace(from, replacer);
-            else if (to != null) chunk.code = chunk.code.replace(from, to);
+      for (const output of Object.values(outputBundle)) {
+        if (output.type !== 'chunk') continue;
+        for (const { from, to, replacer } of configs) {
+          if (from instanceof RegExp) {
+            from.lastIndex = 0;
           }
-        });
-        outputBundle[chunkName] = chunk;
-      });
+          if (replacer != null) {
+            output.code = output.code.replace(from, replacer);
+          } else if (to != null) {
+            output.code = output.code.replace(from, to);
+          }
+        }
+      }
     },
   };
 };

@@ -2,3 +2,10 @@ onlyBuiltDependencies:
   - esbuild
 packages:
   - 'playgrounds/*'
+minimumReleaseAgeExclude:
+  - "@rollup/*"
+  - rollup
+  - vite
+  - electron-to-chromium
+allowBuilds:
+  esbuild: true

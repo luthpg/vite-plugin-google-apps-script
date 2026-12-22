@@ -27,9 +27,10 @@ export type Options = {
 };
 
 export const gas = ({ minify, url, replace }: Options = {}): PluginOption => {
+  const stripPlugins = stripUrlsInTemplates(url);
   return [
     enforceTerser(minify),
-    stripUrlsInTemplates(url),
+    ...(Array.isArray(stripPlugins) ? stripPlugins : [stripPlugins]),
     replaceParticularExpression(replace),
   ];
 };

@@ -294,4 +294,154 @@ describe('Vite 8 (Rolldown) 実ビルド統合テスト', () => {
     expect(jsChunk.code).toContain('"token="');
     expect(jsChunk.code).toContain('"token=custom-secret"');
   });
+
+  it.each([true, false])(
+    '非冪等な関数型 urlPattern が動的テンプレートへ二重適用されないこと (useTerserMinify=%s)',
+    async (useTerserMinify) => {
+      const files: VirtualFiles = {
+        '/virtual/entry.ts': `
+          export function format(x: string) {
+            return \`value=\${x}\`;
+          }
+          console.log(format('42'));
+        `,
+      };
+
+      const result = await build({
+        logLevel: 'silent',
+        build: {
+          write: false,
+          rolldownOptions: {
+            input: '/virtual/entry.ts',
+          },
+        },
+        plugins: [
+          virtualFsPlugin(files),
+          gas({
+            minify: { useTerserMinify },
+            url: { urlPattern: (s) => (s.length > 0 ? `PREFIX:${s}` : s) },
+          }),
+        ],
+      });
+
+      const outputs = getOutputs(result);
+      const jsChunk = outputs.find((item) => item.type === 'chunk');
+      if (jsChunk == null || jsChunk.type !== 'chunk') {
+        throw new Error('Expected JS output chunk');
+      }
+
+      expect(jsChunk.code).toContain('PREFIX:value=');
+      expect(jsChunk.code).not.toContain('PREFIX:PREFIX:');
+    },
+  );
+
+  it('build.sourcemap 有効時に Terser 定数畳み込み後の URL 削除差分が外部 .map および inline map へ合成されること', async () => {
+    const files: VirtualFiles = {
+      '/virtual/entry.ts': `
+        const BASE_URL = 'https://folded.example.com';
+        export function run(code: number) {
+          const folded = \`\${BASE_URL}/api/\${code}\`;
+          const marker = 'AFTER_MARKER';
+          console.log(folded, marker);
+        }
+        run(1);
+      `,
+    };
+
+    // 外部 .map (sourcemap: true)
+    const extResult = await build({
+      logLevel: 'silent',
+      build: {
+        write: false,
+        sourcemap: true,
+        rolldownOptions: {
+          input: '/virtual/entry.ts',
+        },
+      },
+      plugins: [virtualFsPlugin(files), gas()],
+    });
+    const extOutputs = getOutputs(extResult);
+    const extChunk = extOutputs.find((item) => item.type === 'chunk');
+    const mapAsset = extOutputs.find(
+      (item) => item.type === 'asset' && item.fileName.endsWith('.map'),
+    );
+    expect(extChunk).toBeDefined();
+    expect(mapAsset).toBeDefined();
+    if (
+      extChunk == null ||
+      extChunk.type !== 'chunk' ||
+      mapAsset == null ||
+      mapAsset.type !== 'asset'
+    ) {
+      throw new Error('Expected JS chunk and .map asset');
+    }
+
+    expect(extChunk.code).not.toContain('https://folded.example.com');
+    const parsedMap = JSON.parse(String(mapAsset.source)) as {
+      version: number;
+      mappings: string;
+      sources: string[];
+    };
+    expect(parsedMap.version).toBe(3);
+    expect(parsedMap.mappings.length).toBeGreaterThan(0);
+    // 合成済みソースマップの列オフセットが削除後の 'AFTER_MARKER' 位置に正確に対応していること
+    expect(extChunk.map?.mappings).toBe(parsedMap.mappings);
+    const decodeFirstLineColumns = (mappings: string): number[] => {
+      const alphabet =
+        'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/';
+      const firstLine = mappings.split(';')[0] ?? '';
+      const cols: number[] = [];
+      let col = 0;
+      for (const seg of firstLine.split(',')) {
+        if (seg.length === 0) continue;
+        let result = 0;
+        let shift = 0;
+        for (let i = 0; i < seg.length; i++) {
+          const digit = alphabet.indexOf(seg[i]);
+          result |= (digit & 31) << shift;
+          shift += 5;
+          if ((digit & 32) === 0) break;
+        }
+        const delta = result & 1 ? -(result >> 1) : result >> 1;
+        col += delta;
+        cols.push(col);
+      }
+      return cols;
+    };
+    const firstCodeLine = extChunk.code.split('\n')[0] ?? '';
+    const markerCol = firstCodeLine.indexOf('"AFTER_MARKER"');
+    const mappedCols = decodeFirstLineColumns(parsedMap.mappings);
+    expect(markerCol).toBeGreaterThan(-1);
+    expect(mappedCols).toContain(markerCol);
+    expect(Math.max(...mappedCols)).toBeLessThanOrEqual(firstCodeLine.length);
+
+    // インラインソースマップ (sourcemap: 'inline')
+    const inlineResult = await build({
+      logLevel: 'silent',
+      build: {
+        write: false,
+        sourcemap: 'inline',
+        rolldownOptions: {
+          input: '/virtual/entry.ts',
+        },
+      },
+      plugins: [virtualFsPlugin(files), gas()],
+    });
+    const inlineOutputs = getOutputs(inlineResult);
+    const inlineChunk = inlineOutputs.find((item) => item.type === 'chunk');
+    if (inlineChunk == null || inlineChunk.type !== 'chunk') {
+      throw new Error('Expected JS chunk');
+    }
+    expect(inlineChunk.code).not.toContain('https://folded.example.com');
+    const match = inlineChunk.code.match(
+      /\/\/# sourceMappingURL=data:application\/json;charset=utf-8;base64,([A-Za-z0-9+/=]+)/,
+    );
+    expect(match).not.toBeNull();
+    const decodedInlineMap = JSON.parse(atob(match?.[1] ?? '')) as {
+      version: number;
+      mappings: string;
+    };
+    expect(decodedInlineMap.version).toBe(3);
+    expect(decodedInlineMap.mappings).toBe(parsedMap.mappings);
+  });
 });

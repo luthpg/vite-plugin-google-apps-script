@@ -33,23 +33,28 @@ describe('gas plugin', () => {
   it('デフォルトオプションでプラグイン配列が生成されること', () => {
     const plugins = gas() as PluginOption[];
     expect(Array.isArray(plugins)).toBe(true);
-    expect(plugins).toHaveLength(3);
+    expect(plugins).toHaveLength(4);
 
     // enforceTerserプラグイン
     expect(plugins[0]).toHaveProperty('name', 'vite:enforce-terser');
     expect(plugins[0]).toHaveProperty('apply', 'build');
 
-    // stripUrlsInTemplatesプラグイン
+    // stripUrlsInTemplatesプラグイン（前段・後段）
     expect(plugins[1]).toHaveProperty('name', 'vite:strip-urls-in-templates');
     expect(plugins[1]).toHaveProperty('apply', 'build');
+    expect(plugins[2]).toHaveProperty(
+      'name',
+      'vite:strip-urls-in-templates:post',
+    );
+    expect(plugins[2]).toHaveProperty('apply', 'build');
 
     // replaceParticularExpressionプラグイン
-    expect(plugins[2]).toHaveProperty(
+    expect(plugins[3]).toHaveProperty(
       'name',
       'vite:replace-particular-expression',
     );
-    expect(plugins[2]).toHaveProperty('apply', 'build');
-    expect(plugins[2]).toHaveProperty('enforce', 'post');
+    expect(plugins[3]).toHaveProperty('apply', 'build');
+    expect(plugins[3]).toHaveProperty('enforce', 'post');
   });
 
   it('カスタムオプションでプラグインが生成されること', () => {
@@ -61,7 +66,7 @@ describe('gas plugin', () => {
 
     const plugins = gas(options) as PluginOption[];
     expect(Array.isArray(plugins)).toBe(true);
-    expect(plugins).toHaveLength(3);
+    expect(plugins).toHaveLength(4);
   });
 });
 
@@ -116,57 +121,70 @@ describe('enforceTerser plugin', () => {
 });
 
 describe('stripUrlsInTemplates plugin', () => {
-  it('デフォルトでは renderChunk と generateBundle が定義され transform が未定義であること', () => {
-    const plugin = stripUrlsInTemplates();
-    expect(plugin.name).toBe('vite:strip-urls-in-templates');
-    expect(plugin.apply).toBe('build');
-    expect(plugin.renderChunk).toBeDefined();
-    expect(plugin.generateBundle).toBeDefined();
-    expect(plugin.transform).toBeUndefined();
-    expect(getHookFilter(plugin.renderChunk)).toEqual({ code: '`' });
+  it('デフォルトでは前段・後段の 2 つの renderChunk プラグイン配列が生成され transform が未定義であること', () => {
+    const plugins = stripUrlsInTemplates() as Plugin[];
+    expect(Array.isArray(plugins)).toBe(true);
+    expect(plugins).toHaveLength(2);
+
+    const [pre, post] = plugins;
+    expect(pre.name).toBe('vite:strip-urls-in-templates');
+    expect(pre.apply).toBe('build');
+    expect(pre.renderChunk).toBeDefined();
+    expect(pre.transform).toBeUndefined();
+    expect(getHookFilter(pre.renderChunk)).toEqual({ code: '`' });
+
+    expect(post.name).toBe('vite:strip-urls-in-templates:post');
+    expect(post.apply).toBe('build');
+    expect(post.renderChunk).toBeDefined();
+    expect(post.transform).toBeUndefined();
+    expect(getHookFilter(post.renderChunk)).toEqual({ code: '`' });
   });
 
-  it('デフォルトの generateBundle は bundle 再代入を行わず OutputAsset をスキップして残存テンプレート URL を除去すること', () => {
-    const plugin = stripUrlsInTemplates();
-    const generateBundle = getHookHandler(plugin.generateBundle);
-    const rawBundle: Record<string, unknown> = {
-      'index.html': {
-        type: 'asset',
-        fileName: 'index.html',
-        source: '`<https://asset.example.com>`',
-      },
-      'assets/index.js': {
-        type: 'chunk',
-        fileName: 'assets/index.js',
-        code: `const t=\`https://folded.example.com/api/\${e}\`;`,
-      },
-    };
-    const setTrap = vi.fn(() => {
-      throw new Error('This plugin assigns to bundle variable.');
-    });
-    const proxyBundle = new Proxy(rawBundle, { set: setTrap });
+  it('後段 renderChunk は非冪等 urlPattern の二重適用を防ぎつつ新規畳み込みテンプレート URL のみ処理し map を返すこと', () => {
+    const [pre, post] = stripUrlsInTemplates({
+      urlPattern: (s) => `PREFIX:${s}`,
+    }) as Plugin[];
+    const preRender = getHookHandler(pre.renderChunk);
+    const postRender = getHookHandler(post.renderChunk);
+    const ctx = { parse: (input: string) => parseAst(input) } as never;
 
-    expect(() =>
-      generateBundle.call(
-        { parse: (input: string) => parseAst(input) } as never,
-        {} as never,
-        proxyBundle as never,
-        false,
-      ),
-    ).not.toThrow();
-    expect(setTrap).not.toHaveBeenCalled();
-    expect((rawBundle['assets/index.js'] as { code: string }).code).toBe(
-      `const t=\`\${e}\`;`,
+    const first = preRender.call(
+      ctx,
+      `const a = \`value=\${x}\`;`,
+      { fileName: 'assets/index.js' } as never,
+      {} as never,
+      {} as never,
+    ) as { code: string; map: unknown } | null;
+    expect(first?.code).toBe(`const a = \`PREFIX:value=\${x}PREFIX:\`;`);
+
+    // 同じ変換結果を後段に渡しても二重適用されないこと
+    const second = postRender.call(
+      ctx,
+      first?.code ?? '',
+      { fileName: 'assets/index.js' } as never,
+      {} as never,
+      {} as never,
     );
-    expect((rawBundle['index.html'] as { source: string }).source).toBe(
-      '`<https://asset.example.com>`',
+    expect(second).toBeNull();
+
+    // 新たに畳み込まれたテンプレート文字列には適用され map が返ること
+    const folded = postRender.call(
+      ctx,
+      `const t = \`https://folded.example.com/\${e}\`;`,
+      { fileName: 'assets/other.js' } as never,
+      {} as never,
+      {} as never,
+    ) as { code: string; map: unknown } | null;
+    expect(folded?.code).toBe(
+      `const t = \`PREFIX:https://folded.example.com/\${e}PREFIX:\`;`,
     );
+    expect(folded?.map).toBeDefined();
   });
 
-  it('includes / excludes 指定時は transform フックへ切り替わること', () => {
+  it('includes / excludes 指定時は単一の transform プラグインへ切り替わること', () => {
     const plugin = stripUrlsInTemplates({
       excludes: [/node_modules/],
-    });
+    }) as Plugin;
     expect(plugin.transform).toBeDefined();
     expect(plugin.renderChunk).toBeUndefined();
     expect(getHookFilter(plugin.transform)).toEqual({
@@ -179,7 +197,7 @@ describe('stripUrlsInTemplates plugin', () => {
   });
 
   it('テンプレートリテラル内および式内文字列の URL を除去し、外部の通常文字列・正規表現は保持すること', () => {
-    const plugin = stripUrlsInTemplates();
+    const [plugin] = stripUrlsInTemplates() as Plugin[];
     const renderChunk = getHookHandler(plugin.renderChunk);
     const code = [
       'const outside = "https://keep.example.com/path";',
@@ -213,7 +231,7 @@ describe('stripUrlsInTemplates plugin', () => {
   });
 
   it('エスケープ文字・改行・マルチバイト文字（日本語・絵文字）を壊さずに URL を除去すること', () => {
-    const plugin = stripUrlsInTemplates();
+    const [plugin] = stripUrlsInTemplates() as Plugin[];
     const renderChunk = getHookHandler(plugin.renderChunk);
     const code = `const msg = \`こんにちは 😀\\n\\\`quoted\\\` https://example.com/日本語 \${"https://x.jp/テスト"}\`;`;
 
@@ -233,9 +251,9 @@ describe('stripUrlsInTemplates plugin', () => {
   });
 
   it('カスタム urlPattern（RegExp および関数・空 quasi 挿入含む）が動作すること', () => {
-    const regexPlugin = stripUrlsInTemplates({
+    const [regexPlugin] = stripUrlsInTemplates({
       urlPattern: /custom-secret/g,
-    });
+    }) as Plugin[];
     const regexRender = getHookHandler(regexPlugin.renderChunk);
     const r1 = regexRender.call(
       { parse: (input: string) => parseAst(input) } as never,
@@ -246,10 +264,10 @@ describe('stripUrlsInTemplates plugin', () => {
     ) as { code: string } | null;
     expect(r1?.code).toBe('const a = `token=`;');
 
-    const fnPlugin = stripUrlsInTemplates({
+    const [fnPlugin] = stripUrlsInTemplates({
       urlPattern: (s) =>
         s === '' ? 'PREFIX' : s.replace(/https?:\/\/\S+/g, '[MASKED]'),
-    });
+    }) as Plugin[];
     const fnRender = getHookHandler(fnPlugin.renderChunk);
     const r2 = fnRender.call(
       { parse: (input: string) => parseAst(input) } as never,
@@ -262,7 +280,7 @@ describe('stripUrlsInTemplates plugin', () => {
   });
 
   it('バッククォートや URL 候補を含まないコード（通常 // コメント含む）は parse を呼ばず null を返すこと', () => {
-    const plugin = stripUrlsInTemplates();
+    const [plugin] = stripUrlsInTemplates() as Plugin[];
     const renderChunk = getHookHandler(plugin.renderChunk);
     const parse = vi.fn((input: string) => parseAst(input));
 
@@ -295,7 +313,7 @@ describe('stripUrlsInTemplates plugin', () => {
     const plugin = stripUrlsInTemplates({
       includes: ['**/*.ts'],
       excludes: ['**/ignored.ts'],
-    });
+    }) as Plugin;
     expect(getHookFilter(plugin.transform)).toEqual({ code: '`' });
 
     const transform = getHookHandler(plugin.transform);

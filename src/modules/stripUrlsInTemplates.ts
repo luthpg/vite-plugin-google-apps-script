@@ -1,5 +1,5 @@
 import MagicString from 'magic-string';
-import type { Plugin } from 'vite';
+import type { Plugin, PluginOption } from 'vite';
 import { createFilter } from 'vite';
 
 type UrlPattern = RegExp | ((s: string) => string);
@@ -36,6 +36,11 @@ type TemplateLiteralNode = AstNode & {
   type: 'TemplateLiteral';
   quasis: TemplateElementNode[];
   expressions: AstNode[];
+};
+
+type StripContext = {
+  recordProcessed?: Set<string>;
+  skipProcessed?: Set<string>;
 };
 
 const DEFAULT_INCLUDES: RegExp[] = [/\.([cm]?js|[cm]?ts|jsx|tsx)$/];
@@ -85,8 +90,8 @@ function stripUrlsFromCode(
   parse: (input: string) => unknown,
   urlPattern: UrlPattern | undefined,
   sourceFileName: string,
-  includeMap = true,
-): { code: string; map: ReturnType<MagicString['generateMap']> | null } | null {
+  ctx?: StripContext,
+): { code: string; map: ReturnType<MagicString['generateMap']> } | null {
   if (!code.includes('`')) return null;
   if (urlPattern == null && !DEFAULT_URL_PRECHECK_REGEX.test(code)) {
     return null;
@@ -106,8 +111,12 @@ function stripUrlsFromCode(
     if (node.type === 'TemplateLiteral') {
       const tpl = node as TemplateLiteralNode;
       for (const elem of tpl.quasis) {
-        const cooked = elem.value.cooked ?? elem.value.raw;
-        const sanitized = sanitizeString(String(cooked), urlPattern);
+        const cooked = String(elem.value.cooked ?? elem.value.raw);
+        if (ctx?.skipProcessed?.has(cooked)) {
+          continue;
+        }
+        const sanitized = sanitizeString(cooked, urlPattern);
+        ctx?.recordProcessed?.add(sanitized);
         if (sanitized !== cooked) {
           mutated = true;
           const raw = toTemplateRaw(sanitized);
@@ -132,7 +141,11 @@ function stripUrlsFromCode(
       typeof node.end === 'number'
     ) {
       const original = node.value;
+      if (ctx?.skipProcessed?.has(original)) {
+        return;
+      }
       const sanitized = sanitizeString(original, urlPattern);
+      ctx?.recordProcessed?.add(sanitized);
       if (sanitized !== original) {
         mutated = true;
         s.overwrite(node.start, node.end, JSON.stringify(sanitized));
@@ -167,48 +180,71 @@ function stripUrlsFromCode(
 
   return {
     code: s.toString(),
-    map: includeMap
-      ? s.generateMap({ hires: 'boundary', source: sourceFileName })
-      : null,
+    map: s.generateMap({ hires: 'boundary', source: sourceFileName }),
   };
 }
 
-export function stripUrlsInTemplates(options: Options = {}): Plugin {
+export function stripUrlsInTemplates(options: Options = {}): PluginOption {
   const { includes, excludes, urlPattern } = options;
 
   if (includes == null && excludes == null) {
-    return {
+    let isMinified = true;
+    const processedByChunk = new Map<string, Set<string>>();
+
+    const prePlugin: Plugin = {
       name: 'vite:strip-urls-in-templates',
       apply: 'build',
+      configResolved(config) {
+        isMinified = config.build.minify !== false;
+      },
+      buildStart() {
+        processedByChunk.clear();
+      },
       renderChunk: {
         filter: {
           code: '`',
         },
         handler(code, chunk) {
+          const processed = new Set<string>();
+          const result = stripUrlsFromCode(
+            code,
+            (input) => this.parse(input),
+            urlPattern,
+            chunk.fileName,
+            { recordProcessed: processed },
+          );
+          if (processed.size > 0) {
+            processedByChunk.set(chunk.fileName, processed);
+          }
+          return result;
+        },
+      },
+    };
+
+    const postPlugin: Plugin = {
+      name: 'vite:strip-urls-in-templates:post',
+      apply: 'build',
+      renderChunk: {
+        order: 'post',
+        filter: {
+          code: '`',
+        },
+        handler(code, chunk) {
+          const skipProcessed = processedByChunk.get(chunk.fileName);
+          processedByChunk.delete(chunk.fileName);
+          if (!isMinified) return null;
           return stripUrlsFromCode(
             code,
             (input) => this.parse(input),
             urlPattern,
             chunk.fileName,
+            skipProcessed != null ? { skipProcessed } : undefined,
           );
         },
       },
-      generateBundle(_outputOptions, outputBundle) {
-        for (const output of Object.values(outputBundle)) {
-          if (output.type !== 'chunk') continue;
-          const result = stripUrlsFromCode(
-            output.code,
-            (input) => this.parse(input),
-            urlPattern,
-            output.fileName,
-            false,
-          );
-          if (result != null) {
-            output.code = result.code;
-          }
-        }
-      },
     };
+
+    return [prePlugin, postPlugin];
   }
 
   const resolvedIncludes = includes ?? DEFAULT_INCLUDES;

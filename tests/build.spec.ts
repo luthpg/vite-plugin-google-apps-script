@@ -384,36 +384,89 @@ describe('Vite 8 (Rolldown) 実ビルド統合テスト', () => {
     };
     expect(parsedMap.version).toBe(3);
     expect(parsedMap.mappings.length).toBeGreaterThan(0);
-    // 合成済みソースマップの列オフセットが削除後の 'AFTER_MARKER' 位置に正確に対応していること
+    // 合成済みソースマップの生成列および元ソース位置が削除後の 'AFTER_MARKER' 位置に正確に対応していること
     expect(extChunk.map?.mappings).toBe(parsedMap.mappings);
-    const decodeFirstLineColumns = (mappings: string): number[] => {
+    type DecodedSegment = {
+      genCol: number;
+      sourceIndex?: number;
+      origLine?: number;
+      origCol?: number;
+      nameIndex?: number;
+    };
+    const decodeFirstLineSegments = (mappings: string): DecodedSegment[] => {
       const alphabet =
         'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/';
-      const firstLine = mappings.split(';')[0] ?? '';
-      const cols: number[] = [];
-      let col = 0;
-      for (const seg of firstLine.split(',')) {
-        if (seg.length === 0) continue;
+      const readVlq = (seg: string, state: { index: number }): number => {
         let result = 0;
         let shift = 0;
-        for (let i = 0; i < seg.length; i++) {
-          const digit = alphabet.indexOf(seg[i]);
+        while (state.index < seg.length) {
+          const digit = alphabet.indexOf(seg[state.index]);
+          if (digit < 0) {
+            throw new Error(
+              `Invalid Base64 VLQ character: ${seg[state.index]}`,
+            );
+          }
+          state.index += 1;
           result |= (digit & 31) << shift;
           shift += 5;
           if ((digit & 32) === 0) break;
         }
-        const delta = result & 1 ? -(result >> 1) : result >> 1;
-        col += delta;
-        cols.push(col);
+        return result & 1 ? -(result >> 1) : result >> 1;
+      };
+
+      const firstLine = mappings.split(';')[0] ?? '';
+      const segments: DecodedSegment[] = [];
+      let genCol = 0;
+      let sourceIndex = 0;
+      let origLine = 0;
+      let origCol = 0;
+      let nameIndex = 0;
+
+      for (const seg of firstLine.split(',')) {
+        if (seg.length === 0) continue;
+        const state = { index: 0 };
+        genCol += readVlq(seg, state);
+        const decoded: DecodedSegment = { genCol };
+        if (state.index < seg.length) {
+          sourceIndex += readVlq(seg, state);
+          origLine += readVlq(seg, state);
+          origCol += readVlq(seg, state);
+          decoded.sourceIndex = sourceIndex;
+          decoded.origLine = origLine;
+          decoded.origCol = origCol;
+        }
+        if (state.index < seg.length) {
+          nameIndex += readVlq(seg, state);
+          decoded.nameIndex = nameIndex;
+        }
+        segments.push(decoded);
       }
-      return cols;
+      return segments;
     };
+    const entryLines = files['/virtual/entry.ts'].split('\n');
+    const expectedMarkerLine = entryLines.findIndex((line) =>
+      line.includes('console.log(folded, marker)'),
+    );
+    const expectedMarkerCol =
+      entryLines[expectedMarkerLine]?.indexOf('marker') ?? -1;
+    expect(expectedMarkerLine).toBeGreaterThan(-1);
+    expect(expectedMarkerCol).toBeGreaterThan(-1);
+
     const firstCodeLine = extChunk.code.split('\n')[0] ?? '';
     const markerCol = firstCodeLine.indexOf('"AFTER_MARKER"');
-    const mappedCols = decodeFirstLineColumns(parsedMap.mappings);
+    const segments = decodeFirstLineSegments(parsedMap.mappings);
+    const mappedCols = segments.map((seg) => seg.genCol);
     expect(markerCol).toBeGreaterThan(-1);
-    expect(mappedCols).toContain(markerCol);
     expect(Math.max(...mappedCols)).toBeLessThanOrEqual(firstCodeLine.length);
+
+    const markerSegment = segments.find((seg) => seg.genCol === markerCol);
+    expect(markerSegment).toBeDefined();
+    expect(markerSegment?.sourceIndex).toBeTypeOf('number');
+    expect(parsedMap.sources[markerSegment?.sourceIndex ?? -1]).toMatch(
+      /\/virtual\/entry\.ts$/,
+    );
+    expect(markerSegment?.origLine).toBe(expectedMarkerLine);
+    expect(markerSegment?.origCol).toBe(expectedMarkerCol);
 
     // インラインソースマップ (sourcemap: 'inline')
     const inlineResult = await build({
@@ -440,8 +493,49 @@ describe('Vite 8 (Rolldown) 実ビルド統合テスト', () => {
     const decodedInlineMap = JSON.parse(atob(match?.[1] ?? '')) as {
       version: number;
       mappings: string;
+      sources: string[];
     };
     expect(decodedInlineMap.version).toBe(3);
+    expect(decodedInlineMap.sources).toEqual(parsedMap.sources);
     expect(decodedInlineMap.mappings).toBe(parsedMap.mappings);
+  });
+
+  it('カスタム RegExp 使用時に前段の別箇所と値が一致する Terser 畳み込みテンプレートも後段で除去されること', async () => {
+    const files: VirtualFiles = {
+      '/virtual/entry.ts': `
+        const BASE = 'https://example.com';
+        export function run(x: string, y: string) {
+          const first = \`hthttps://tps://example.com\${x}\`;
+          const folded = \`\${BASE}\${y}\`;
+          return first + folded;
+        }
+        console.log(run('1', '2'));
+      `,
+    };
+
+    const result = await build({
+      logLevel: 'silent',
+      build: {
+        write: false,
+        rolldownOptions: {
+          input: '/virtual/entry.ts',
+        },
+      },
+      plugins: [
+        virtualFsPlugin(files),
+        gas({
+          url: { urlPattern: /https?:\/\//gi },
+        }),
+      ],
+    });
+
+    const outputs = getOutputs(result);
+    const jsChunk = outputs.find((item) => item.type === 'chunk');
+    if (jsChunk == null || jsChunk.type !== 'chunk') {
+      throw new Error('Expected JS output chunk');
+    }
+
+    expect(jsChunk.code).not.toContain('https://');
+    expect(jsChunk.code).toContain('example.com');
   });
 });

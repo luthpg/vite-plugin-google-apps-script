@@ -181,6 +181,86 @@ describe('stripUrlsInTemplates plugin', () => {
     expect(folded?.map).toBeDefined();
   });
 
+  it('RegExp の urlPattern は processedByChunk でスキップされず後段で新規畳み込み箇所にも適用されること', () => {
+    const [pre, post] = stripUrlsInTemplates({
+      urlPattern: /https?:\/\//gi,
+    }) as Plugin[];
+    const preRender = getHookHandler(pre.renderChunk);
+    const postRender = getHookHandler(post.renderChunk);
+    const ctx = { parse: (input: string) => parseAst(input) } as never;
+
+    const first = preRender.call(
+      ctx,
+      `const a = \`hthttps://tps://example.com\${x}\`;`,
+      { fileName: 'assets/index.js' } as never,
+      {} as never,
+      {} as never,
+    ) as { code: string; map: unknown } | null;
+    expect(first?.code).toBe(`const a = \`https://example.com\${x}\`;`);
+
+    const second = postRender.call(
+      ctx,
+      `const b = \`https://example.com\${y}\`;`,
+      { fileName: 'assets/index.js' } as never,
+      {} as never,
+      {} as never,
+    ) as { code: string; map: unknown } | null;
+    expect(second?.code).toBe(`const b = \`example.com\${y}\`;`);
+  });
+
+  it('postPlugin が未実行のまま別出力へ進んだ場合も renderStart / generateBundle で処理履歴がクリアされること', () => {
+    const [pre, post] = stripUrlsInTemplates({
+      urlPattern: (s) => `PREFIX:${s}`,
+    }) as Plugin[];
+    const preRender = getHookHandler(pre.renderChunk);
+    const renderStart = getHookHandler(pre.renderStart);
+    const postRender = getHookHandler(post.renderChunk);
+    const generateBundle = getHookHandler(post.generateBundle);
+    const ctx = { parse: (input: string) => parseAst(input) } as never;
+
+    // 1 つ目の出力で prePlugin のみ実行し、postPlugin がスキップされた状態を再現
+    preRender.call(
+      ctx,
+      `const a = \`value=\${x}\`;`,
+      { fileName: 'assets/index.js' } as never,
+      {} as never,
+      {} as never,
+    );
+    generateBundle.call(ctx, {} as never, {} as never, false);
+
+    // 履歴クリア済みのため、同名チャンクでも前出力の履歴は残らないこと
+    const afterGenerate = postRender.call(
+      ctx,
+      `const a = \`PREFIX:value=\${x}\`;`,
+      { fileName: 'assets/index.js' } as never,
+      {} as never,
+      {} as never,
+    ) as { code: string } | null;
+    expect(afterGenerate?.code).toBe(
+      `const a = \`PREFIX:PREFIX:value=\${x}PREFIX:\`;`,
+    );
+
+    // renderStart でも同様にクリアされること
+    preRender.call(
+      ctx,
+      `const a = \`value=\${x}\`;`,
+      { fileName: 'assets/index.js' } as never,
+      {} as never,
+      {} as never,
+    );
+    renderStart.call(ctx, {} as never, {} as never);
+    const afterRenderStart = postRender.call(
+      ctx,
+      `const a = \`PREFIX:value=\${x}\`;`,
+      { fileName: 'assets/index.js' } as never,
+      {} as never,
+      {} as never,
+    ) as { code: string } | null;
+    expect(afterRenderStart?.code).toBe(
+      `const a = \`PREFIX:PREFIX:value=\${x}PREFIX:\`;`,
+    );
+  });
+
   it('includes / excludes 指定時は単一の transform プラグインへ切り替わること', () => {
     const plugin = stripUrlsInTemplates({
       excludes: [/node_modules/],

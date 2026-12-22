@@ -9,9 +9,9 @@ export type Options = {
   excludes?: Array<string | RegExp> | string | RegExp;
   /**
    * Replace URL-like substrings with empty string.
-   * - if RegExp: all matches are replaced with ''.
-   * - If function: receives the original string and returns the sanitized string
-   *   (should be idempotent in the default two-stage chunk mode).
+   * - If RegExp: matches are replaced with '' (use the `g` flag for all matches).
+   * - If function: receives the original string and returns the sanitized string.
+   * In the default two-stage chunk mode, custom patterns should be idempotent.
    */
   urlPattern?: UrlPattern;
 };
@@ -190,6 +190,7 @@ export function stripUrlsInTemplates(options: Options = {}): PluginOption {
 
   if (includes == null && excludes == null) {
     let isMinified = true;
+    const trackProcessed = typeof urlPattern === 'function';
     const processedByChunk = new Map<string, Set<string>>();
 
     const prePlugin: Plugin = {
@@ -201,20 +202,23 @@ export function stripUrlsInTemplates(options: Options = {}): PluginOption {
       buildStart() {
         processedByChunk.clear();
       },
+      renderStart() {
+        processedByChunk.clear();
+      },
       renderChunk: {
         filter: {
           code: '`',
         },
         handler(code, chunk) {
-          const processed = new Set<string>();
+          const processed = trackProcessed ? new Set<string>() : undefined;
           const result = stripUrlsFromCode(
             code,
             (input) => this.parse(input),
             urlPattern,
             chunk.fileName,
-            { recordProcessed: processed },
+            processed != null ? { recordProcessed: processed } : undefined,
           );
-          if (processed.size > 0) {
+          if (processed != null && processed.size > 0) {
             processedByChunk.set(chunk.fileName, processed);
           }
           return result;
@@ -231,8 +235,11 @@ export function stripUrlsInTemplates(options: Options = {}): PluginOption {
           code: '`',
         },
         handler(code, chunk) {
-          const skipProcessed = processedByChunk.get(chunk.fileName);
-          processedByChunk.delete(chunk.fileName);
+          let skipProcessed: Set<string> | undefined;
+          if (trackProcessed) {
+            skipProcessed = processedByChunk.get(chunk.fileName);
+            processedByChunk.delete(chunk.fileName);
+          }
           if (!isMinified) return null;
           return stripUrlsFromCode(
             code,
@@ -242,6 +249,9 @@ export function stripUrlsInTemplates(options: Options = {}): PluginOption {
             skipProcessed != null ? { skipProcessed } : undefined,
           );
         },
+      },
+      generateBundle() {
+        processedByChunk.clear();
       },
     };
 

@@ -72,11 +72,11 @@ export default defineConfig({
 
       // URL stripping options
       url: {
-        // Omit `includes` & `excludes` to process final tree-shaken chunks once in `renderChunk` (recommended).
+        // Omit `includes` & `excludes` to process tree-shaken chunks in two `renderChunk` stages (recommended).
         // Specifying `includes` or `excludes` switches to per-module `transform` filtering.
         // includes: [/\.([cm]?js|[cm]?ts|jsx|tsx)$/],
         // excludes: [/src\/keep-url\.ts$/],
-        // Custom function `urlPattern` should be idempotent in the default two-stage chunk mode.
+        // Custom `urlPattern` rules should be idempotent in the default two-stage chunk mode.
         urlPattern: /\b(?:https?:\/\/|ftp:\/\/|blob:|data:[^'")\s]+|\/\/)[\w/:%#$&?()~.=+\-{}]+/gi, // Default URL regex
       },
 
@@ -119,7 +119,7 @@ You can disable these defaults by setting `replace.useDefault: false` and provid
 
 - **Vite 8 (Rolldown) Support**: Fixed `generateBundle` bundle mutation to comply with Rolldown, added `oxc` minifier warning support, and declared `vite` in `peerDependencies` (`^6.0.0 || ^7.0.0 || ^8.0.0`).
 - **Removed Babel Dependencies & `url.parserPlugins`**: AST parsing now uses Vite/Rollup/Rolldown's built-in `this.parse` and `magic-string`. The `url.parserPlugins` option has been removed—remove it from your `gas({ url: { ... } })` config if you previously specified it.
-- **Chunk-level Default for `url`**: When `url.includes` and `url.excludes` are omitted, URL stripping now runs once per tree-shaken chunk in `renderChunk` for significantly faster builds while still preventing URLs from `node_modules` or constant-folded templates from reaching the final output.
+- **Chunk-level Default for `url`**: When `url.includes` and `url.excludes` are omitted, URL stripping now runs on tree-shaken chunks in two `renderChunk` stages (before and after Terser) for significantly faster builds while still preventing URLs from `node_modules` or constant-folded templates from reaching the final output. If another `transform` plugin converts template literals into plain strings before `renderChunk` and you still need URLs stripped beforehand, specify `url.includes` or `url.excludes` to use per-module `transform` mode.
 - **Node.js Requirement**: Requires Node.js `^20.19.0 || >=22.12.0`.
 
 [license-src]: https://img.shields.io/github/license/luthpg/vite-plugin-google-apps-script?style=flat&logoColor=020420&color=00DC82

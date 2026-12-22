@@ -72,11 +72,11 @@ export default defineConfig({
 
       // URL削除オプション
       url: {
-        // `includes` / `excludes` 未指定時は Tree-shaking 後の最終チャンクに対して `renderChunk` で一括処理（推奨）
+        // `includes` / `excludes` 未指定時は Tree-shaking 後のチャンクに対して 2 段の `renderChunk` で処理（推奨）
         // いずれかを指定するとモジュール単位の `transform` 処理に切り替わります
         // includes: [/\.([cm]?js|[cm]?ts|jsx|tsx)$/],
         // excludes: [/src\/keep-url\.ts$/],
-        // 関数型の `urlPattern` はデフォルトの 2 段階チャンクモードでは冪等（同じ結果に対して再適用しても不変）であることを推奨します
+        // カスタム `urlPattern`（正規表現・関数）はデフォルトの 2 段階チャンクモードでは冪等（同じ結果に対して再適用しても不変）であることを推奨します
         urlPattern: /\b(?:https?:\/\/|ftp:\/\/|blob:|data:[^'")\s]+|\/\/)[\w/:%#$&?()~.=+\-{}]+/gi, // デフォルトのURL正規表現
       },
 
@@ -119,7 +119,7 @@ export default defineConfig({
 
 - **Vite 8 (Rolldown) 正式対応**: `generateBundle` での `bundle` オブジェクトへの再代入を廃止し、`oxc` ミニファイアの警告にも対応しました。また `peerDependencies` に `vite: "^6.0.0 || ^7.0.0 || ^8.0.0"` を明示しました。
 - **Babel 依存の完全撤廃と `url.parserPlugins` の削除**: AST 解析を Vite / Rollup / Rolldown 組み込みの `this.parse` と `magic-string` へ移行しました。これに伴い `url.parserPlugins` オプションは削除されたため、設定していた場合は削除してください。
-- **`url` のデフォルト処理フェーズ変更**: `url.includes` / `url.excludes` 未指定時は、Tree-shaking 後の最終チャンクに対する `renderChunk` で 1 回だけ一括処理する方式へ変更しました（`node_modules` 由来や定数畳み込み後の URL も成果物から確実に除去しつつ大幅に高速化）。
+- **`url` のデフォルト処理フェーズ変更**: `url.includes` / `url.excludes` 未指定時は、Tree-shaking 後のチャンクに対する 2 段の `renderChunk`（Terser 前後）で処理する方式へ変更しました（`node_modules` 由来や定数畳み込み後の URL も成果物から確実に除去しつつ大幅に高速化）。他の `transform` プラグインが `renderChunk` より前にテンプレートリテラルを通常文字列へ変換する構成で変換前の除去が必要な場合は、`url.includes` または `url.excludes` を明示指定してモジュール単位の `transform` モードを利用してください。
 - **Node.js 動作要件**: Node.js `^20.19.0 || >=22.12.0` が必要です。
 
 [license-src]: https://img.shields.io/github/license/luthpg/vite-plugin-google-apps-script?style=flat&logoColor=020420&color=00DC82

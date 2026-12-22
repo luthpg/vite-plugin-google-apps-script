@@ -1,0 +1,263 @@
+import { build, type Plugin, parseAst } from 'vite';
+import { gas } from '../src/index';
+
+type VirtualFiles = Record<string, string>;
+
+type BuildResult = Awaited<ReturnType<typeof build>>;
+
+function getOutputs(result: BuildResult) {
+  const first = Array.isArray(result) ? result[0] : result;
+  if (!('output' in first)) {
+    throw new Error('Expected build output rather than watcher');
+  }
+  return first.output;
+}
+
+function virtualFsPlugin(files: VirtualFiles): Plugin {
+  return {
+    name: 'test:virtual-fs',
+    resolveId(id) {
+      if (id in files) return id;
+      return null;
+    },
+    load(id) {
+      if (id in files) return files[id];
+      return null;
+    },
+  };
+}
+
+describe('Vite 8 (Rolldown) 実ビルド統合テスト', () => {
+  it('デフォルト設定で Rolldown エラーなくビルドでき、src/・node_modules・定数畳み込みのテンプレート URL 除去とスクリプトレット変換が行われること', async () => {
+    const logs: Array<{ level: string; message: string }> = [];
+    const files: VirtualFiles = {
+      '/virtual/entry.ts': `
+        import { usedLibError } from '/virtual/node_modules/fake-vue/runtime.js';
+        import '/virtual/style.css';
+        const BASE_URL = 'https://folded.example.com';
+        /**
+         * JSDoc comment that should be removed
+         */
+        export function run(code: number, flag: boolean): string {
+          const scriptlet = "<?!= serverValue ?>";
+          const folded = \`\${BASE_URL}/api/\${code}\`;
+          const dynamic = \`https://app.example.com/docs/\${code}?q=\${flag ? "http://inner.example.com" : "ok"}\`;
+          const normalUrl = "https://keep-me.example.com/v1";
+          return [usedLibError(code), folded, dynamic, normalUrl, scriptlet].join('|');
+        }
+        console.log(run(1, true));
+      `,
+      '/virtual/node_modules/fake-vue/runtime.js': `
+        export function usedLibError(type) {
+          return \`https://vuejs.org/error-reference/#runtime-\${type}\`;
+        }
+        export function unusedDeadError(type) {
+          return \`https://dead-code.example.com/\${type}\`;
+        }
+      `,
+      '/virtual/style.css': `.app { content: "\`https://css.example.com\`"; }`,
+    };
+
+    const result = await build({
+      logLevel: 'silent',
+      build: {
+        write: false,
+        rolldownOptions: {
+          input: '/virtual/entry.ts',
+          onLog(level, log) {
+            logs.push({ level, message: log.message });
+          },
+        },
+      },
+      plugins: [virtualFsPlugin(files), gas()],
+    });
+
+    // Rolldown の bundle 再代入エラーや警告が一切出ないこと
+    expect(
+      logs.filter((l) => l.message.includes('assigns to bundle variable')),
+    ).toHaveLength(0);
+    expect(logs.filter((l) => l.level === 'error')).toHaveLength(0);
+
+    const outputs = getOutputs(result);
+    const jsChunk = outputs.find((item) => item.type === 'chunk');
+    expect(jsChunk).toBeDefined();
+    if (jsChunk == null || jsChunk.type !== 'chunk') {
+      throw new Error('Expected JS output chunk');
+    }
+
+    // テンプレートリテラル内 URL（src / node_modules / Terser 定数畳み込み）がすべて除去されていること
+    expect(jsChunk.code).not.toContain('https://vuejs.org/error-reference/');
+    expect(jsChunk.code).not.toContain('https://folded.example.com');
+    expect(jsChunk.code).not.toContain('https://app.example.com/docs');
+    expect(jsChunk.code).not.toContain('http://inner.example.com');
+    expect(jsChunk.code).not.toContain('https://dead-code.example.com');
+
+    // 最終チャンクの AST に URL を含むテンプレートリテラルが 0 件であること
+    const outputAst = parseAst(jsChunk.code) as unknown as Record<
+      string,
+      unknown
+    >;
+    const templateUrls: string[] = [];
+    const inspectAst = (node: Record<string, unknown>) => {
+      if (node.type === 'TemplateLiteral') {
+        for (const q of node.quasis as Array<{
+          value: { cooked: string | null; raw: string };
+        }>) {
+          const txt = q.value.cooked ?? q.value.raw;
+          if (/https?:\/\//i.test(txt)) templateUrls.push(txt);
+        }
+      }
+      for (const v of Object.values(node)) {
+        if (Array.isArray(v)) {
+          for (const item of v) {
+            if (item != null && typeof item === 'object' && 'type' in item) {
+              inspectAst(item as Record<string, unknown>);
+            }
+          }
+        } else if (v != null && typeof v === 'object' && 'type' in v) {
+          inspectAst(v as Record<string, unknown>);
+        }
+      }
+    };
+    inspectAst(outputAst);
+    expect(templateUrls).toEqual([]);
+
+    // テンプレート外の通常文字列 URL は保持されていること
+    expect(jsChunk.code).toContain('https://keep-me.example.com/v1');
+
+    // Terser 適用後も JSDoc は除去され、スクリプトレットがシングルクォートへ変換されていること
+    expect(jsChunk.code).not.toContain('JSDoc comment that should be removed');
+    expect(jsChunk.code).toContain("'<?!= serverValue ?>'");
+  });
+
+  it('generateBundle(order: post) を持つ singlefile 相当プラグインと併用しても変換済みコードがインライン化されること', async () => {
+    const files: VirtualFiles = {
+      '/virtual/entry.ts': `
+        export function main(id: string) {
+          const s = "<?!= injected ?>";
+          const u = \`https://example.com/help/\${id}\`;
+          return [s, u];
+        }
+        console.log(main('42'));
+      `,
+    };
+
+    const mockSingleFile: Plugin = {
+      name: 'test:mock-singlefile',
+      enforce: 'post',
+      generateBundle: {
+        order: 'post',
+        handler(_opts, bundle) {
+          const chunk = Object.values(bundle).find((o) => o.type === 'chunk');
+          if (chunk == null || chunk.type !== 'chunk') return;
+          this.emitFile({
+            type: 'asset',
+            fileName: 'index.html',
+            source: `<script>${chunk.code}</script>`,
+          });
+        },
+      },
+    };
+
+    const result = await build({
+      logLevel: 'silent',
+      build: {
+        write: false,
+        rolldownOptions: {
+          input: '/virtual/entry.ts',
+        },
+      },
+      plugins: [virtualFsPlugin(files), gas(), mockSingleFile],
+    });
+
+    const outputs = getOutputs(result);
+    const htmlAsset = outputs.find(
+      (o) => o.type === 'asset' && o.fileName === 'index.html',
+    );
+    expect(htmlAsset).toBeDefined();
+    if (htmlAsset == null || htmlAsset.type !== 'asset') {
+      throw new Error('Expected index.html asset');
+    }
+    const html = String(htmlAsset.source);
+    expect(html).not.toContain('https://example.com/help');
+    expect(html).toContain("'<?!= injected ?>'");
+  });
+
+  it('url.excludes 指定時は transform モードへ切り替わり、除外ファイルの URL が保持されること', async () => {
+    const files: VirtualFiles = {
+      '/virtual/entry.ts': `
+        import { kept } from '/virtual/keep-url.ts';
+        import { stripped } from '/virtual/strip-url.ts';
+        import { libUrl } from '/virtual/node_modules/pkg/index.js';
+        console.log(kept('1'), stripped('2'), libUrl('3'));
+      `,
+      '/virtual/keep-url.ts': `export function kept(id: string) { return \`https://keep-file.example.com/\${id}\`; }`,
+      '/virtual/strip-url.ts': `export function stripped(id: string) { return \`https://strip-file.example.com/\${id}\`; }`,
+      '/virtual/node_modules/pkg/index.js': `export function libUrl(id) { return \`https://lib-url.example.com/\${id}\`; }`,
+    };
+
+    const result = await build({
+      logLevel: 'silent',
+      build: {
+        write: false,
+        rolldownOptions: {
+          input: '/virtual/entry.ts',
+        },
+      },
+      plugins: [
+        virtualFsPlugin(files),
+        gas({
+          minify: { useTerserMinify: false },
+          url: { excludes: [/keep-url\.ts$/] },
+        }),
+      ],
+    });
+
+    const outputs = getOutputs(result);
+    const jsChunk = outputs.find((item) => item.type === 'chunk');
+    if (jsChunk == null || jsChunk.type !== 'chunk') {
+      throw new Error('Expected JS output chunk');
+    }
+
+    expect(jsChunk.code).toContain('https://keep-file.example.com/');
+    expect(jsChunk.code).not.toContain('https://strip-file.example.com/');
+    expect(jsChunk.code).not.toContain('https://lib-url.example.com/');
+  });
+
+  it('url.excludes に /node_modules/ を明示指定した場合は node_modules のみ除外されること', async () => {
+    const files: VirtualFiles = {
+      '/virtual/entry.ts': `
+        import { libUrl } from '/virtual/node_modules/pkg/index.js';
+        const appUrl = (id: string) => \`https://app-only.example.com/\${id}\`;
+        console.log(appUrl('1'), libUrl('2'));
+      `,
+      '/virtual/node_modules/pkg/index.js': `export function libUrl(id) { return \`https://lib-kept.example.com/\${id}\`; }`,
+    };
+
+    const result = await build({
+      logLevel: 'silent',
+      build: {
+        write: false,
+        rolldownOptions: {
+          input: '/virtual/entry.ts',
+        },
+      },
+      plugins: [
+        virtualFsPlugin(files),
+        gas({
+          minify: { useTerserMinify: false },
+          url: { excludes: [/node_modules/] },
+        }),
+      ],
+    });
+
+    const outputs = getOutputs(result);
+    const jsChunk = outputs.find((item) => item.type === 'chunk');
+    if (jsChunk == null || jsChunk.type !== 'chunk') {
+      throw new Error('Expected JS output chunk');
+    }
+
+    expect(jsChunk.code).not.toContain('https://app-only.example.com/');
+    expect(jsChunk.code).toContain('https://lib-kept.example.com/');
+  });
+});

@@ -1,6 +1,6 @@
 {
   "name": "vite-plugin-google-apps-script",
-  "version": "0.5.0",
+  "version": "0.5.1",
   "description": "Vite plugin for HtmlService on GoogleAppsScript via @google/clasp",
   "type": "module",
   "sideEffects": false,
@@ -28,10 +28,11 @@
   "scripts": {
     "build": "tsdown",
     "check": "biome check --write src/ tests/ tsdown.config.ts vitest.config.ts",
-    "lint": "biome check src/ tests/ tsdown.config.ts vitest.config.ts",
+    "lint": "biome ci src/ tests/ tsdown.config.ts vitest.config.ts",
     "typecheck": "tsc --noEmit",
     "test": "vitest run",
-    "prepublishOnly": "pnpm run lint && pnpm run typecheck && pnpm run test && pnpm run build",
+    "ci": "pnpm run lint && pnpm run typecheck && pnpm run test && pnpm run build",
+    "prepublishOnly": "pnpm run ci",
     ":react": "pnpm -C playgrounds/react",
     ":vue": "pnpm -C playgrounds/vue3"
   },
@@ -59,7 +60,7 @@
     "vite": "^6.0.0 || ^7.0.0 || ^8.0.0"
   },
   "devDependencies": {
-    "@biomejs/biome": "2.6.11",
+    "@biomejs/biome": "^2.6.12",
     "publint": "^0.3.25",
     "tsdown": "^0.23.11",
     "typescript": "^7.1.2",

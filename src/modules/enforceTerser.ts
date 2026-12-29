@@ -13,12 +13,11 @@ const DEFAULT_TERSER_FORMAT_OPTIONS = {
 } as const;
 
 function isPlainObject(value: unknown): value is Record<string, unknown> {
-  return (
-    typeof value === 'object' &&
-    value != null &&
-    !Array.isArray(value) &&
-    !(value instanceof RegExp)
-  );
+  if (typeof value !== 'object' || value == null) {
+    return false;
+  }
+  const proto = Object.getPrototypeOf(value);
+  return proto === Object.prototype || proto === null;
 }
 
 function mergePlainObjects(
@@ -50,10 +49,10 @@ function normalizeTerserOptions(opts?: TerserOptions): {
   const normalizedFormat = isPlainObject(format) ? format : {};
   return {
     rest,
-    format: {
-      ...normalizedOutput,
-      ...normalizedFormat,
-    },
+    format: mergePlainObjects(
+      mergePlainObjects({}, normalizedOutput),
+      normalizedFormat,
+    ),
   };
 }
 
@@ -88,11 +87,13 @@ export function enforceTerser({
           existingNormalized.rest,
           pluginNormalized.rest,
         ) as Omit<TerserOptions, 'output' | 'format'>),
-        format: {
-          ...DEFAULT_TERSER_FORMAT_OPTIONS,
-          ...existingNormalized.format,
-          ...pluginNormalized.format,
-        },
+        format: mergePlainObjects(
+          mergePlainObjects(
+            DEFAULT_TERSER_FORMAT_OPTIONS,
+            existingNormalized.format,
+          ),
+          pluginNormalized.format,
+        ),
       };
     },
   };

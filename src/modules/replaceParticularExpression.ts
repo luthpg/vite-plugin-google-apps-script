@@ -41,8 +41,8 @@ const pluginName = 'vite:replace-particular-expression';
 export const replaceParticularExpression = (
   options?: Options,
 ): PluginOption => {
-  const mergedOptions: Required<Options> = { ...defaultOptions, ...options };
-  const configs = [...mergedOptions.replaceRules];
+  const mergedOptions: Options = { ...defaultOptions, ...options };
+  const configs = [...(mergedOptions.replaceRules ?? [])];
   if (mergedOptions.useDefault !== false) {
     configs.push(...presetReplaceRules);
   }

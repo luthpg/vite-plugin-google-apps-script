@@ -237,6 +237,79 @@ describe('enforceTerser plugin', () => {
       },
     });
   });
+
+  it('クラスインスタンス（mangle.nth_identifier 等）は再帰マージせずプロトタイプを維持して置換すること', () => {
+    class CustomIdentifier {
+      prefix: string;
+      constructor(prefix: string) {
+        this.prefix = prefix;
+      }
+      get(n: number) {
+        return `${this.prefix}${n}`;
+      }
+    }
+
+    const baseIdentifier = new CustomIdentifier('a');
+    const overrideIdentifier = new CustomIdentifier('b');
+    const plugin = enforceTerser({
+      terserOptions: {
+        mangle: { nth_identifier: overrideIdentifier },
+      },
+    }) as Plugin;
+    const configHook = getHookHandler(plugin.config);
+    const userConfig: UserConfig = {
+      build: {
+        terserOptions: {
+          mangle: { toplevel: true, nth_identifier: baseIdentifier },
+        },
+      },
+    };
+    const warn = vi.fn();
+    configHook.call({ warn } as never, userConfig, {
+      command: 'build',
+      mode: 'production',
+    } as never);
+
+    const mangle = userConfig.build?.terserOptions?.mangle;
+    expect(mangle).toMatchObject({ toplevel: true });
+    expect(
+      typeof mangle === 'object' && mangle != null
+        ? mangle.nth_identifier
+        : undefined,
+    ).toBe(overrideIdentifier);
+    expect(
+      typeof mangle === 'object' && mangle != null
+        ? mangle.nth_identifier?.get(1)
+        : undefined,
+    ).toBe('b1');
+  });
+
+  it('format / output に明示的な undefined を渡してもデフォルトや既存設定を上書きしないこと', () => {
+    const plugin = enforceTerser({
+      terserOptions: {
+        format: { ascii_only: undefined, comments: undefined },
+      },
+    }) as Plugin;
+    const configHook = getHookHandler(plugin.config);
+    const userConfig: UserConfig = {
+      build: {
+        terserOptions: {
+          output: { comments: 'some' },
+          format: { comments: undefined },
+        },
+      },
+    };
+    const warn = vi.fn();
+    configHook.call({ warn } as never, userConfig, {
+      command: 'build',
+      mode: 'production',
+    } as never);
+
+    expect(userConfig.build?.terserOptions?.format).toEqual({
+      ascii_only: true,
+      comments: 'some',
+    });
+  });
 });
 
 describe('replaceParticularExpression plugin', () => {
@@ -350,20 +423,23 @@ describe('replaceParticularExpression plugin', () => {
     expect(bundle['b.js'].code).toBe('const z = "N3";');
   });
 
-  it('useDefault: false 単体でデフォルト置換が無効化されること', () => {
-    const plugin = replaceParticularExpression({
-      useDefault: false,
-    }) as Plugin;
-    const generateBundle = getHookHandler(plugin.generateBundle);
-    const bundle = {
-      'index.js': {
-        type: 'chunk' as const,
-        code: 'const a = "<?!= foo ?>";',
-      },
-    };
+  it('useDefault: false 単体や replaceRules: undefined でも例外を出さずデフォルト置換が無効化されること', () => {
+    for (const options of [
+      { useDefault: false },
+      { useDefault: false, replaceRules: undefined },
+    ]) {
+      const plugin = replaceParticularExpression(options) as Plugin;
+      const generateBundle = getHookHandler(plugin.generateBundle);
+      const bundle = {
+        'index.js': {
+          type: 'chunk' as const,
+          code: 'const a = "<?!= foo ?>";',
+        },
+      };
 
-    generateBundle.call({} as never, {} as never, bundle as never, false);
-    expect(bundle['index.js'].code).toBe('const a = "<?!= foo ?>";');
+      generateBundle.call({} as never, {} as never, bundle as never, false);
+      expect(bundle['index.js'].code).toBe('const a = "<?!= foo ?>";');
+    }
   });
 
   it('vite:singlefile が先に登録されている場合に configResolved で警告を出すこと', () => {

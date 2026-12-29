@@ -1,0 +1,41 @@
+# Changelog
+
+All notable changes to this project will be documented in this file.
+
+## [Unreleased]
+
+### Breaking Changes
+
+- Removed the `url` option (`stripUrlsInTemplates`) and `StripUrlsOptions` type, along with the `magic-string` dependency.
+- Removed the regex-based JSDoc stripping rule from `replace` default rules (comment stripping is now handled by Terser's `format.comments: false`).
+- Updated Node.js engine requirement to `^22.12.0 || >=24.0.0` (dropped Node.js 20).
+
+### Added
+
+- Default Terser format options (`format.ascii_only: true`, `format.comments: false`) in `enforceTerser` to prevent `HtmlTemplate.evaluate()` Unicode breakage and safely strip comments.
+- `minify.terserOptions` option with non-destructive merging over Vite's `build.terserOptions`.
+- Plugin ordering check in `configResolved` that warns when `vite:singlefile` is registered before `gas()`.
+
+### Changed
+
+- Made `replace.replaceRules` optional even when `replace.useDefault` is `false`.
+- Updated `package.json` `homepage` to CiderLabs documentation URL and normalized `repository.url` to HTTPS.
+- Updated `playgrounds/react` and `playgrounds/vue3` to Vite 8, TypeScript 5.8 (workspace root remains on TypeScript 7.1), and latest `rolldown` / `rolldown-plugin-remove-export`.
+
+## [0.5.1] - 2026-12-23
+
+- Standardized CI/CD, Biome, Vitest, TypeScript, and OIDC Trusted Publishing setup.
+
+## [0.5.0] - 2026-12-23
+
+- Added Vite 8 (Rolldown) support and declared `vite` in `peerDependencies` (`^6.0.0 || ^7.0.0 || ^8.0.0`).
+- Removed Babel dependencies and `url.parserPlugins`, migrating to `this.parse` and `magic-string`.
+- Migrated build tooling to `tsdown`.
+
+## [0.4.1] - 2026-01-24
+
+- Fixed undefined traverse import handling in `stripUrlsInTemplates`.
+
+## [0.4.0] - 2025-08-14
+
+- Initial modernized plugin architecture with `enforceTerser`, `stripUrlsInTemplates`, and `replaceParticularExpression`.

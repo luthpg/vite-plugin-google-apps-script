@@ -3,50 +3,49 @@
 [![npm version](https://badge.fury.io/js/vite-plugin-google-apps-script.svg)](https://www.npmjs.com/package/vite-plugin-google-apps-script)
 [![License][license-src]][license-href]
 
-A Vite plugin for HtmlService on GoogleAppsScript via @google/clasp.
-Supports **Vite 6 / 7 / 8 (Rollup & Rolldown)** with zero Babel dependencies.
+A lightweight Vite plugin for Google Apps Script `HtmlService` (`HtmlTemplate.evaluate()`) with `@google/clasp`.
+Supports **Vite 6 / 7 / 8 (Rollup & Rolldown)** with minimal dependencies (`terser` only).
+
+- [Documentation (Japanese / CiderLabs)](https://ciderlabs.link/docs/vite-plugin-google-apps-script/)
+- [日本語 README](./README-ja.md)
 
 ## What this plugin does
 
-This plugin performs the following operations during the build process:
+When serving Vite-bundled HTML through Google Apps Script's `HtmlService.createTemplateFromFile().evaluate()`, GAS evaluates scriptlets and re-processes the output in ways that can corrupt bundled JavaScript. This plugin resolves those issues non-destructively:
 
-- **Minification with Terser**: Replaces the default minifier (`esbuild` / `oxc`) with `terser` to preserve newlines in template literals.
-- **URL Stripping in Templates**: Removes URLs from template literals using Rollup/Rolldown's built-in AST parser (`this.parse`) and `magic-string` to prevent issues with GoogleAppsScript deployment.
-  - By default (when `includes` and `excludes` are omitted), runs at the chunk level in two `renderChunk` stages while chaining sourcemaps: first before Terser (after tree-shaking) so static templates and custom `urlPattern` rules are handled before minification converts quotes, and then as a post-Terser `renderChunk` (`order: 'post'`) safety pass to strip matching template URLs introduced by Terser constant folding. In the post-Terser pass, `RegExp` patterns are re-applied to remaining templates, while function `urlPattern` rules skip literal values already produced in the first pass (idempotent patterns are recommended; if strict single-pass application is required—without post-Terser folding coverage—specify `includes` or `excludes` to use `transform` mode). This avoids per-module parsing overhead on `node_modules` while stripping template-literal URLs matching the configured `urlPattern` (or default pattern) in emitted chunks; it does not guarantee removal of every URL form (for example, the default pattern does not match a leading `//`).
-  - When `includes` or `excludes` is specified, switches to module-level `transform` with native Rolldown hook filtering so you can keep URLs in specific files or exclude paths explicitly.
-- **Code Pattern Replacement**: Removes or modifies code patterns that may cause issues when deploying to GoogleAppsScript:
-  - Removes JSDoc comments
-  - Escapes scriptlets in strings by converting double quotes to single quotes
-- **Configurable Options**: All operations can be customized or disabled via plugin options.
+- **Safe Minification with Terser**: Enforces `terser` (instead of `esbuild` / `oxc`) and applies GAS-safe default format options:
+  - `format.ascii_only: true` — escapes special Unicode characters (such as `U+2028` / `U+2029`) that cause `SyntaxError: Unexpected EOF` when passed through `HtmlTemplate.evaluate()`.
+  - `format.comments: false` — strips JSDoc and license comments at the lexer level without fragile regexes.
+  - Existing `build.terserOptions` in your Vite config are preserved and merged (`defaults -> build.terserOptions -> minify.terserOptions`).
+- **Scriptlet Quote Protection & Custom Replacements**: Converts double-quoted GAS scriptlets (`"<?!= ... ?>"`, `"<?= ... ?>"`, `"<? ... ?>"`) to single quotes (`'<?!= ... ?>'`) in emitted JS chunks, and supports custom post-bundle replacement rules.
+- **Plugin Order Check**: Warns if `vite-plugin-singlefile` (`vite:singlefile`) is registered before `gas()`, preventing missed replacements before HTML inlining.
+
+> [!NOTE]
+> If your GAS web app only serves static HTML via `HtmlService.createHtmlOutputFromFile()` and never uses `HtmlTemplate.evaluate()` or scriptlets, you do not need this plugin.
 
 ## Requirements
 
 - **Vite**: `^6.0.0 || ^7.0.0 || ^8.0.0` (`peerDependencies`)
-- **Node.js**: `^20.19.0 || >=22.12.0`
+- **Node.js**: `^22.12.0 || >=24.0.0`
 
 ## Installation
 
-First, install the required packages:
+Install the required packages:
 
 ```bash
-npm i vite vite-plugin-singlefile @google/clasp @types/google-apps-script --save-dev
-```
-
-Then, install `vite-plugin-google-apps-script`:
-
-```bash
-npm install vite-plugin-google-apps-script --save-dev
+npm install -D vite vite-plugin-singlefile vite-plugin-google-apps-script
 ```
 
 ## Usage
 
-```ts: vite.config.ts
+```ts
+// vite.config.ts
 import { defineConfig } from 'vite';
 import { viteSingleFile } from 'vite-plugin-singlefile';
 import { gas } from 'vite-plugin-google-apps-script';
 
 export default defineConfig({
-  plugins: [gas(), viteSingleFile()], // Make sure to add `gas()` before `viteSingleFile()`
+  plugins: [gas(), viteSingleFile()], // Place `gas()` before `viteSingleFile()`
   build: {
     outDir: 'dist',
   },
@@ -55,9 +54,8 @@ export default defineConfig({
 
 ### Configuration Options
 
-The plugin accepts the following options:
-
-```ts: vite.config.ts
+```ts
+// vite.config.ts
 import { defineConfig } from 'vite';
 import { viteSingleFile } from 'vite-plugin-singlefile';
 import { gas } from 'vite-plugin-google-apps-script';
@@ -67,32 +65,27 @@ export default defineConfig({
     gas({
       // Terser minification options
       minify: {
-        useTerserMinify: true, // Default: true
+        useTerserMinify: true, // Default: true (set false to disable minification for debugging)
+        terserOptions: {
+          // Optional overrides merged over defaults ({ format: { ascii_only: true, comments: false } })
+          format: {
+            comments: 'some',
+          },
+        },
       },
 
-      // URL stripping options
-      url: {
-        // Omit `includes` & `excludes` to process tree-shaken chunks in two `renderChunk` stages (recommended).
-        // Specifying `includes` or `excludes` switches to per-module `transform` filtering.
-        // includes: [/\.([cm]?js|[cm]?ts|jsx|tsx)$/],
-        // excludes: [/src\/keep-url\.ts$/],
-        // Custom `urlPattern` rules should be idempotent in the default two-stage chunk mode.
-        urlPattern: /\b(?:https?:\/\/|ftp:\/\/|blob:|data:[^'")\s]+|\/\/)[\w/:%#$&?()~.=+\-{}]+/gi, // Default URL regex
-      },
-
-      // Code replacement options
+      // Post-bundle replacement options
       replace: {
-        useDefault: true, // Use default replacement rules
-        replaceRules: [ // Custom replacement rules
+        useDefault: true, // Default: true (protects GAS scriptlets in double quotes)
+        replaceRules: [
           {
-            from: 'https://test.example.com',
-            to: '--masked-url--',
+            from: '__APP_ENV__',
+            to: 'production',
           },
           {
-            from: /\/\*\*([\s\S]*)\*\//g,
-            replacer(match, innerContent) {
-              const newInnerContent = innerContent.replace(/\n/g, ' ');
-              return `/**${newInnerContent}*/`;
+            from: /DEBUG_(\d+)/g,
+            replacer(_match, id) {
+              return `ID_${id}`;
             },
           },
         ],
@@ -106,21 +99,18 @@ export default defineConfig({
 });
 ```
 
-### Default Replacement Rules
+### Notes
 
-The plugin includes default replacement rules that handle common GoogleAppsScript deployment issues:
+- **Writing GAS scriptlets**: Wrap scriptlets in double quotes in your source code (e.g., `const data = "<?!= payload ?>";`) so the default replacement rule converts them safely to `'<?!= payload ?>'`.
+- **Disabling minification**: Setting `minify: { useTerserMinify: false }` sets `build.minify = false` and skips `terserOptions` injection. Keep in mind that `format.ascii_only: true` protection is also disabled while debugging.
 
-- **JSDoc Comments**: Removes JSDoc comments (`/** ... */`)
-- **Scriptlet Escaping**: Escapes scriptlets in strings by converting double quotes to single quotes
+## Migration Guide (v0.5 -> v1.0)
 
-You can disable these defaults by setting `replace.useDefault: false` and providing your own `replaceRules`.
-
-## Migration Notes (v0.4 -> v0.5)
-
-- **Vite 8 (Rolldown) Support**: Fixed `generateBundle` bundle mutation to comply with Rolldown, added `oxc` minifier warning support, and declared `vite` in `peerDependencies` (`^6.0.0 || ^7.0.0 || ^8.0.0`).
-- **Removed Babel Dependencies & `url.parserPlugins`**: AST parsing now uses Vite/Rollup/Rolldown's built-in `this.parse` and `magic-string`. The `url.parserPlugins` option has been removed—remove it from your `gas({ url: { ... } })` config if you previously specified it.
-- **Chunk-level Default for `url`**: When `url.includes` and `url.excludes` are omitted, URL stripping now runs on tree-shaken chunks in two `renderChunk` stages (before and after Terser) for significantly faster builds while still stripping URLs matching `urlPattern` (or the default pattern) from `node_modules` and constant-folded templates (note: it does not guarantee removal of every URL form, e.g., the default pattern does not match a leading `//`). If another `transform` plugin converts template literals into plain strings before `renderChunk` and you still need URLs stripped beforehand, specify `url.includes` or `url.excludes` to use per-module `transform` mode.
-- **Node.js Requirement**: Requires Node.js `^20.19.0 || >=22.12.0`.
+- **Removed `url` option (`stripUrlsInTemplates`) and `StripUrlsOptions`**: Live verification on current GAS `HtmlService` confirmed that template-literal slash patterns no longer trigger preprocessor breakage, while stripping URLs risked corrupting legitimate application URLs. Remove the `url` key from `gas({ ... })` if you previously configured it. If you still need custom string masking, use `replace.replaceRules`.
+- **Removed regex JSDoc stripping from `replace` defaults**: Comment removal is now handled by Terser (`format.comments: false`) at the lexer level. `replace`'s default rule is now dedicated to GAS scriptlet quote protection.
+- **Enabled `format.ascii_only: true` and `format.comments: false` by default**: Prevents `HtmlTemplate.evaluate()` Unicode breakage out of the box. Override via `minify.terserOptions` or Vite's `build.terserOptions` if needed.
+- **Relaxed `replace.replaceRules` when `useDefault: false`**: `gas({ replace: { useDefault: false } })` is now valid without passing an empty `replaceRules: []`.
+- **Node.js requirement updated**: Now requires Node.js `^22.12.0 || >=24.0.0` (dropped Node.js 20).
 
 [license-src]: https://img.shields.io/github/license/luthpg/vite-plugin-google-apps-script?style=flat&logoColor=020420&color=00DC82
 [license-href]: https://github.com/luthpg/vite-plugin-google-apps-script

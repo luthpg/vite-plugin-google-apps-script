@@ -23,7 +23,7 @@
     "dist"
   ],
   "engines": {
-    "node": "^20.19.0 || >=22.12.0"
+    "node": "^22.12.0 || >=24.0.0"
   },
   "scripts": {
     "build": "tsdown",
@@ -46,14 +46,13 @@
   "license": "MIT",
   "repository": {
     "type": "git",
-    "url": "git+ssh://git@github.com:luthpg/vite-plugin-google-apps-script.git"
+    "url": "git+https://github.com/luthpg/vite-plugin-google-apps-script.git"
   },
   "bugs": {
     "url": "https://github.com/luthpg/vite-plugin-google-apps-script/issues"
   },
-  "homepage": "https://github.com/luthpg/vite-plugin-google-apps-script#readme",
+  "homepage": "https://ciderlabs.link/docs/vite-plugin-google-apps-script/",
   "dependencies": {
-    "magic-string": "^0.30.21",
     "terser": "^5.51.4"
   },
   "peerDependencies": {

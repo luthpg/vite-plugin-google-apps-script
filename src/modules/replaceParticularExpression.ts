@@ -18,11 +18,6 @@ export type ReplaceRule =
     };
 
 export const presetReplaceRules: Array<ReplaceRule> = [
-  // for jsDoc comments
-  {
-    from: /\n*\/\*\*[\n\s\S]*?\*\/\n*/g,
-    to: '',
-  },
   // for scriptlet of apps script
   {
     from: /"(<\?!{0,1}={0,1}.+?\?>)"/g,
@@ -30,15 +25,10 @@ export const presetReplaceRules: Array<ReplaceRule> = [
   },
 ];
 
-export type Options =
-  | {
-      replaceRules?: Array<ReplaceRule>;
-      useDefault?: true;
-    }
-  | {
-      replaceRules: Array<ReplaceRule>;
-      useDefault: false;
-    };
+export type Options = {
+  replaceRules?: Array<ReplaceRule>;
+  useDefault?: boolean;
+};
 
 const defaultOptions: Required<Options> = {
   useDefault: true,
@@ -60,7 +50,26 @@ export const replaceParticularExpression = (
     name: pluginName,
     apply: 'build',
     enforce: 'post',
+    configResolved(config) {
+      if (configs.length === 0) return;
+      const singlefileIndex = config.plugins.findIndex(
+        (plugin) => plugin.name === 'vite:singlefile',
+      );
+      const selfIndex = config.plugins.findIndex(
+        (plugin) => plugin.name === pluginName,
+      );
+      if (
+        singlefileIndex !== -1 &&
+        selfIndex !== -1 &&
+        singlefileIndex < selfIndex
+      ) {
+        config.logger.warn(
+          `[plugin ${pluginName}] "vite:singlefile" is registered before "${pluginName}". Place gas() before viteSingleFile() in Vite plugins so replacements run before HTML inlining.`,
+        );
+      }
+    },
     generateBundle(_outputOptions, outputBundle) {
+      if (configs.length === 0) return;
       for (const output of Object.values(outputBundle)) {
         if (output.type !== 'chunk') continue;
         for (const { from, to, replacer } of configs) {

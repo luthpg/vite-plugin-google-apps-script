@@ -2,35 +2,26 @@ import type { PluginOption } from 'vite';
 import {
   type Options as EnforceTerserOptions,
   enforceTerser,
+  type TerserOptions,
 } from './modules/enforceTerser';
 import {
   type Options as ReplaceParticularExpressionOptions,
   type ReplaceRule,
   replaceParticularExpression,
 } from './modules/replaceParticularExpression';
-import {
-  type Options as StripUrlsOptions,
-  stripUrlsInTemplates,
-} from './modules/stripUrlsInTemplates';
 
 export type {
   EnforceTerserOptions,
   ReplaceParticularExpressionOptions,
   ReplaceRule,
-  StripUrlsOptions,
+  TerserOptions,
 };
 
 export type Options = {
   minify?: EnforceTerserOptions;
-  url?: StripUrlsOptions;
   replace?: ReplaceParticularExpressionOptions;
 };
 
-export const gas = ({ minify, url, replace }: Options = {}): PluginOption => {
-  const stripPlugins = stripUrlsInTemplates(url);
-  return [
-    enforceTerser(minify),
-    ...(Array.isArray(stripPlugins) ? stripPlugins : [stripPlugins]),
-    replaceParticularExpression(replace),
-  ];
+export const gas = ({ minify, replace }: Options = {}): PluginOption => {
+  return [enforceTerser(minify), replaceParticularExpression(replace)];
 };

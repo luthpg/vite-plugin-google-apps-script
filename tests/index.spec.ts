@@ -205,12 +205,44 @@ describe('enforceTerser plugin', () => {
     });
     expect(userConfig.build?.terserOptions).not.toHaveProperty('output');
   });
+
+  it('compress / mangle などネストした Terser オブジェクト設定が保持・マージされ、明示的な false 上書きも維持されること', () => {
+    const plugin = enforceTerser({
+      terserOptions: {
+        compress: { passes: 2 },
+        mangle: false,
+      },
+    }) as Plugin;
+    const configHook = getHookHandler(plugin.config);
+    const userConfig: UserConfig = {
+      build: {
+        terserOptions: {
+          compress: { drop_console: true },
+          mangle: { toplevel: true },
+        },
+      },
+    };
+    const warn = vi.fn();
+    configHook.call({ warn } as never, userConfig, {
+      command: 'build',
+      mode: 'production',
+    } as never);
+
+    expect(userConfig.build?.terserOptions).toEqual({
+      compress: { drop_console: true, passes: 2 },
+      mangle: false,
+      format: {
+        ascii_only: true,
+        comments: false,
+      },
+    });
+  });
 });
 
 describe('replaceParticularExpression plugin', () => {
   it('presetReplaceRules にはスクリプトレット保護ルールのみが含まれること', () => {
     expect(presetReplaceRules).toHaveLength(1);
-    expect(presetReplaceRules[0].to).toBe("'$1'");
+    expect(presetReplaceRules[0].replacer).toBeTypeOf('function');
   });
 
   it('デフォルトでスクリプトレットのダブルクォートをシングルクォートに変換し JSDoc は変更しないこと', () => {
@@ -250,6 +282,42 @@ describe('replaceParticularExpression plugin', () => {
     expect(bundle['index.js'].code).toBe(
       'const a = "<?"; const b = "?>"; const c = \'<?!= foo ?>\'; const d = \'<?= bar ?>\';',
     );
+  });
+
+  it('本文中に未エスケープのシングルクォートを含むスクリプトレットが有効な JS 文字列へ変換されること', () => {
+    const plugin = replaceParticularExpression() as Plugin;
+    const generateBundle = getHookHandler(plugin.generateBundle);
+    const bundle = {
+      'index.js': {
+        type: 'chunk' as const,
+        code: 'const a = "<?!= foo(\'bar\') ?>"; const b = "<?= foo(\\"baz\\") ?>";',
+      },
+    };
+
+    generateBundle.call({} as never, {} as never, bundle as never, false);
+    expect(bundle['index.js'].code).toBe(
+      "const a = '<?!= foo(\\'bar\\') ?>'; const b = '<?= foo(\\\"baz\\\") ?>';",
+    );
+    // 生成コードが有効な JS として評価され、元の文字列値を保持すること
+    const evaluated = new Function(
+      `${bundle['index.js'].code} return [a, b];`,
+    )();
+    expect(evaluated).toEqual(["<?!= foo('bar') ?>", '<?= foo("baz") ?>']);
+  });
+
+  it('改行を含むタグ付きテンプレート内の raw 値は誤置換せず保持されること', () => {
+    const plugin = replaceParticularExpression() as Plugin;
+    const generateBundle = getHookHandler(plugin.generateBundle);
+    const input = 'globalThis.result = String.raw`"<?!=\nvalue ?>"`;';
+    const bundle = {
+      'index.js': {
+        type: 'chunk' as const,
+        code: input,
+      },
+    };
+
+    generateBundle.call({} as never, {} as never, bundle as never, false);
+    expect(bundle['index.js'].code).toBe(input);
   });
 
   it('カスタム replaceRules（to / replacer / RegExp）が適用されること', () => {

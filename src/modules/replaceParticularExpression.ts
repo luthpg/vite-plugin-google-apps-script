@@ -20,8 +20,9 @@ export type ReplaceRule =
 export const presetReplaceRules: Array<ReplaceRule> = [
   // for scriptlet of apps script
   {
-    from: /"(<\?!{0,1}={0,1}(?:\\.|[^"\\])+?\?>)"/g,
-    to: "'$1'",
+    from: /"(<\?!{0,1}={0,1}(?:\\.|[^"\\\r\n\u2028\u2029])+?\?>)"/g,
+    replacer: (_match, body) =>
+      `'${body.replace(/\\.|'/g, (token) => (token === "'" ? "\\'" : token))}'`,
   },
 ];
 

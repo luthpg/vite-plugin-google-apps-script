@@ -12,18 +12,42 @@ const DEFAULT_TERSER_FORMAT_OPTIONS = {
   comments: false,
 } as const;
 
+function isPlainObject(value: unknown): value is Record<string, unknown> {
+  return (
+    typeof value === 'object' &&
+    value != null &&
+    !Array.isArray(value) &&
+    !(value instanceof RegExp)
+  );
+}
+
+function mergePlainObjects(
+  base: Record<string, unknown>,
+  override: Record<string, unknown>,
+): Record<string, unknown> {
+  const merged: Record<string, unknown> = { ...base };
+  for (const [key, value] of Object.entries(override)) {
+    if (value === undefined) continue;
+    const prev = merged[key];
+    if (isPlainObject(prev) && isPlainObject(value)) {
+      merged[key] = mergePlainObjects(prev, value);
+    } else {
+      merged[key] = value;
+    }
+  }
+  return merged;
+}
+
 function normalizeTerserOptions(opts?: TerserOptions): {
-  rest: Omit<TerserOptions, 'output' | 'format'>;
+  rest: Record<string, unknown>;
   format: Record<string, unknown>;
 } {
   if (opts == null) {
     return { rest: {}, format: {} };
   }
   const { output, format, ...rest } = opts;
-  const normalizedOutput =
-    typeof output === 'object' && output != null ? output : {};
-  const normalizedFormat =
-    typeof format === 'object' && format != null ? format : {};
+  const normalizedOutput = isPlainObject(output) ? output : {};
+  const normalizedFormat = isPlainObject(format) ? format : {};
   return {
     rest,
     format: {
@@ -60,8 +84,10 @@ export function enforceTerser({
       const pluginNormalized = normalizeTerserOptions(terserOptions);
 
       config.build.terserOptions = {
-        ...existingNormalized.rest,
-        ...pluginNormalized.rest,
+        ...(mergePlainObjects(
+          existingNormalized.rest,
+          pluginNormalized.rest,
+        ) as Omit<TerserOptions, 'output' | 'format'>),
         format: {
           ...DEFAULT_TERSER_FORMAT_OPTIONS,
           ...existingNormalized.format,

@@ -20,7 +20,7 @@ All notable changes to this project will be documented in this file.
 
 - Made `replace.replaceRules` optional even when `replace.useDefault` is `false`.
 - Updated `package.json` `homepage` to CiderLabs documentation URL and normalized `repository.url` to HTTPS.
-- Updated `playgrounds/react` and `playgrounds/vue3` to Vite 8, TypeScript 7, and latest `rolldown` / `rolldown-plugin-remove-export`.
+- Updated `playgrounds/react` and `playgrounds/vue3` to Vite 8, TypeScript 5.8 (workspace root remains on TypeScript 7.1), and latest `rolldown` / `rolldown-plugin-remove-export`.
 
 ## [0.5.1] - 2026-12-23
 

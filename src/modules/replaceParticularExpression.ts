@@ -20,7 +20,7 @@ export type ReplaceRule =
 export const presetReplaceRules: Array<ReplaceRule> = [
   // for scriptlet of apps script
   {
-    from: /"(<\?!{0,1}={0,1}.+?\?>)"/g,
+    from: /"(<\?!{0,1}={0,1}(?:\\.|[^"\\])+?\?>)"/g,
     to: "'$1'",
   },
 ];
@@ -58,10 +58,19 @@ export const replaceParticularExpression = (
       const selfIndex = config.plugins.findIndex(
         (plugin) => plugin.name === pluginName,
       );
+      const singlefileHook =
+        singlefileIndex === -1
+          ? undefined
+          : config.plugins[singlefileIndex].generateBundle;
+      const singlefileRunsLast =
+        typeof singlefileHook === 'object' &&
+        singlefileHook != null &&
+        singlefileHook.order === 'post';
       if (
         singlefileIndex !== -1 &&
         selfIndex !== -1 &&
-        singlefileIndex < selfIndex
+        singlefileIndex < selfIndex &&
+        !singlefileRunsLast
       ) {
         config.logger.warn(
           `[plugin ${pluginName}] "vite:singlefile" is registered before "${pluginName}". Place gas() before viteSingleFile() in Vite plugins so replacements run before HTML inlining.`,

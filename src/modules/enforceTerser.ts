@@ -12,6 +12,27 @@ const DEFAULT_TERSER_FORMAT_OPTIONS = {
   comments: false,
 } as const;
 
+function normalizeTerserOptions(opts?: TerserOptions): {
+  rest: Omit<TerserOptions, 'output' | 'format'>;
+  format: Record<string, unknown>;
+} {
+  if (opts == null) {
+    return { rest: {}, format: {} };
+  }
+  const { output, format, ...rest } = opts;
+  const normalizedOutput =
+    typeof output === 'object' && output != null ? output : {};
+  const normalizedFormat =
+    typeof format === 'object' && format != null ? format : {};
+  return {
+    rest,
+    format: {
+      ...normalizedOutput,
+      ...normalizedFormat,
+    },
+  };
+}
+
 export function enforceTerser({
   useTerserMinify = true,
   terserOptions,
@@ -33,24 +54,18 @@ export function enforceTerser({
 
       config.build.minify = 'terser';
 
-      const existing = config.build.terserOptions ?? {};
-      const existingFormat =
-        typeof existing.format === 'object' && existing.format != null
-          ? existing.format
-          : {};
-      const pluginFormat =
-        typeof terserOptions?.format === 'object' &&
-        terserOptions.format != null
-          ? terserOptions.format
-          : {};
+      const existingNormalized = normalizeTerserOptions(
+        config.build.terserOptions,
+      );
+      const pluginNormalized = normalizeTerserOptions(terserOptions);
 
       config.build.terserOptions = {
-        ...existing,
-        ...terserOptions,
+        ...existingNormalized.rest,
+        ...pluginNormalized.rest,
         format: {
           ...DEFAULT_TERSER_FORMAT_OPTIONS,
-          ...existingFormat,
-          ...pluginFormat,
+          ...existingNormalized.format,
+          ...pluginNormalized.format,
         },
       };
     },

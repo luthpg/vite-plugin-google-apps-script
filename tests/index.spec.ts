@@ -173,6 +173,38 @@ describe('enforceTerser plugin', () => {
       },
     });
   });
+
+  it('build.terserOptions / minify.terserOptions の output が format へ正規化され output が残らないこと', () => {
+    const plugin = enforceTerser({
+      terserOptions: {
+        output: { ascii_only: false },
+      },
+    }) as Plugin;
+    const configHook = getHookHandler(plugin.config);
+    const userConfig: UserConfig = {
+      build: {
+        terserOptions: {
+          compress: { drop_console: true },
+          output: { comments: 'some', semicolons: false },
+        },
+      },
+    };
+    const warn = vi.fn();
+    configHook.call({ warn } as never, userConfig, {
+      command: 'build',
+      mode: 'production',
+    } as never);
+
+    expect(userConfig.build?.terserOptions).toEqual({
+      compress: { drop_console: true },
+      format: {
+        ascii_only: false,
+        comments: 'some',
+        semicolons: false,
+      },
+    });
+    expect(userConfig.build?.terserOptions).not.toHaveProperty('output');
+  });
 });
 
 describe('replaceParticularExpression plugin', () => {
@@ -201,6 +233,22 @@ describe('replaceParticularExpression plugin', () => {
     );
     expect(bundle['index.css'].source).toBe(
       '".a { content: \\"<?!= foo ?>\\"; }"',
+    );
+  });
+
+  it('同一行の別々の文字列リテラル境界を越えてスクリプトレット置換しないこと', () => {
+    const plugin = replaceParticularExpression() as Plugin;
+    const generateBundle = getHookHandler(plugin.generateBundle);
+    const bundle = {
+      'index.js': {
+        type: 'chunk' as const,
+        code: 'const a = "<?"; const b = "?>"; const c = "<?!= foo ?>"; const d = "<?= bar ?>";',
+      },
+    };
+
+    generateBundle.call({} as never, {} as never, bundle as never, false);
+    expect(bundle['index.js'].code).toBe(
+      'const a = "<?"; const b = "?>"; const c = \'<?!= foo ?>\'; const d = \'<?= bar ?>\';',
     );
   });
 
@@ -296,6 +344,25 @@ describe('replaceParticularExpression plugin', () => {
       {
         plugins: [
           { name: 'vite:singlefile' },
+          { name: 'vite:replace-particular-expression' },
+        ],
+        logger: { warn },
+      } as unknown as ResolvedConfig,
+    );
+    expect(warn).not.toHaveBeenCalled();
+
+    const postOrderSinglefilePlugin = replaceParticularExpression() as Plugin;
+    const postOrderConfigResolved = getHookHandler(
+      postOrderSinglefilePlugin.configResolved,
+    );
+    postOrderConfigResolved.call(
+      {} as never,
+      {
+        plugins: [
+          {
+            name: 'vite:singlefile',
+            generateBundle: { order: 'post', handler: () => {} },
+          },
           { name: 'vite:replace-particular-expression' },
         ],
         logger: { warn },

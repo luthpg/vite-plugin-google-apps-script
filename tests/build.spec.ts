@@ -146,6 +146,53 @@ describe('Vite 8 (Rolldown) 実ビルド統合テスト', () => {
     expect(jsChunk.code).not.toContain('drop-me');
   });
 
+  it('build.terserOptions.output 指定時でも format へ正規化され Terser エラーなくビルドできること', async () => {
+    const files: VirtualFiles = {
+      '/virtual/entry.ts': `
+        export function run(): string {
+          return '日本語テスト';
+        }
+        globalThis.__result = run();
+      `,
+    };
+
+    const result = await build({
+      logLevel: 'silent',
+      build: {
+        write: false,
+        terserOptions: {
+          output: { comments: 'some' },
+        },
+        rolldownOptions: {
+          input: '/virtual/entry.ts',
+          output: {
+            banner: '/*! @license OutputOptionLicense */',
+          },
+        },
+      },
+      plugins: [
+        virtualFsPlugin(files),
+        gas({
+          minify: {
+            terserOptions: {
+              output: { ascii_only: false },
+            },
+          },
+        }),
+      ],
+    });
+
+    const outputs = getOutputs(result);
+    const jsChunk = outputs.find((item) => item.type === 'chunk');
+    expect(jsChunk).toBeDefined();
+    if (jsChunk == null || jsChunk.type !== 'chunk') {
+      throw new Error('Expected JS output chunk');
+    }
+
+    expect(jsChunk.code).toContain('OutputOptionLicense');
+    expect(jsChunk.code).toContain('日本語テスト');
+  });
+
   it('useTerserMinify: false 指定時はミニファイが無効化されること', async () => {
     const files: VirtualFiles = {
       '/virtual/entry.ts': `

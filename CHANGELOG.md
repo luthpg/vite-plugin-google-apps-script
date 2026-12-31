@@ -2,6 +2,20 @@
 
 All notable changes to this project will be documented in this file.
 
+## [1.0.1] - 2026-12-31
+
+### Fixed
+
+- Avoid corrupting GAS scriptlets containing quotes (`'`, `"`) or backslashes (`\`) in `replaceParticularExpression` by skipping conversion and emitting a build warning instead.
+- Tightened `ReplaceRule` into a strict discriminated union requiring either `to` or `replacer` (mutually exclusive).
+
+### Changed
+
+- Expanded CI test matrix to Node.js 22 / 24 / 26 and Vite 6 / 7 compatibility jobs.
+- Hardened `publish.yml` with `dry_run: true` default on `workflow_dispatch`, a `refs/heads/main` guard for non-dry-run manual publishes, and required-file validation in npm tarball hygiene checks.
+- Updated `playgrounds/react` and `playgrounds/vue3` to `rolldown-plugin-remove-export` `^1.0.0` (options object API).
+- Documented non-hoisted pnpm `terser` installation, scriptlet quote constraints, `enforceTerser` override behavior, `generateBundle` sourcemap/Worker notes, and GAS `HtmlTemplate.evaluate()` / `IFRAME` sandbox limitations in `README.md` and `README-ja.md`.
+
 ## [1.0.0] - 2026-12-29
 
 ### Breaking Changes

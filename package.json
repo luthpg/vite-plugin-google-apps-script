@@ -1,6 +1,6 @@
 {
   "name": "vite-plugin-google-apps-script",
-  "version": "1.0.0",
+  "version": "1.0.1",
   "description": "Vite plugin for HtmlService on GoogleAppsScript via @google/clasp",
   "type": "module",
   "sideEffects": false,

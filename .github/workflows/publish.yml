@@ -9,7 +9,7 @@ on:
       dry_run:
         description: 'Run npm publish with --dry-run without actually publishing'
         type: boolean
-        default: false
+        default: true
 
 permissions:
   contents: read
@@ -57,6 +57,14 @@ jobs:
             }
           '
 
+      - name: Guard manual publish branch
+        if: github.event_name == 'workflow_dispatch' && inputs.dry_run != true
+        run: |
+          if [ "${{ github.ref }}" != "refs/heads/main" ]; then
+            echo "Error: Non-dry-run workflow_dispatch publish is only allowed from main branch (got ${{ github.ref }})" >&2
+            exit 1
+          fi
+
       - name: Verify tag matches package.json version
         if: github.event_name == 'push'
         env:
@@ -74,9 +82,48 @@ jobs:
       - name: Run CI checks
         run: pnpm run ci
 
+      - name: Verify npm tarball hygiene
+        run: |
+          PACK_JSON="$(npm pack --dry-run --json --ignore-scripts)"
+          node -e '
+            const data = JSON.parse(process.argv[1]);
+            const pkg = Array.isArray(data) ? data[0] : Object.values(data)[0];
+            const files = pkg.files.map((f) => f.path);
+            const forbidden = files.filter((p) =>
+              p === "AGENTS.md" ||
+              p.startsWith(".ai/") ||
+              p.startsWith(".agents/") ||
+              p.startsWith(".agent/") ||
+              p.startsWith(".docs/") ||
+              p.startsWith(".local/") ||
+              p.startsWith("scripts/") ||
+              p.startsWith("tests/") ||
+              p.startsWith("src/")
+            );
+            if (forbidden.length > 0) {
+              console.error("Forbidden files found in npm tarball:", forbidden);
+              process.exit(1);
+            }
+            const required = [
+              "dist/index.mjs",
+              "dist/index.cjs",
+              "dist/index.d.mts",
+              "dist/index.d.cts",
+              "LICENSE",
+              "package.json",
+              "README.md",
+            ];
+            const missing = required.filter((p) => !files.includes(p));
+            if (missing.length > 0) {
+              console.error("Required files missing from npm tarball:", missing);
+              process.exit(1);
+            }
+            console.log("Tarball clean (" + files.length + " files).");
+          ' "$PACK_JSON"
+
       - name: Publish to npm
         env:
-          DRY_RUN: ${{ inputs.dry_run || false }}
+          DRY_RUN: ${{ github.event_name == 'workflow_dispatch' && inputs.dry_run }}
         run: |
           PKG_VERSION=$(node -p "require('./package.json').version")
           PUBLISH_ARGS=(--provenance --access public --ignore-scripts)

@@ -248,8 +248,8 @@ importers:
         specifier: ^1.6.0
         version: 1.6.0
       rolldown-plugin-remove-export:
-        specifier: ^0.1.5
-        version: 0.1.5(rolldown@1.6.0)
+        specifier: ^1.0.0
+        version: 1.0.0(rolldown@1.6.0)
       typescript:
         specifier: ^5.8.3
         version: 5.9.3
@@ -282,8 +282,8 @@ importers:
         specifier: ^1.6.0
         version: 1.6.0
       rolldown-plugin-remove-export:
-        specifier: ^0.1.5
-        version: 0.1.5(rolldown@1.6.0)
+        specifier: ^1.0.0
+        version: 1.0.0(rolldown@1.6.0)
       typescript:
         specifier: ^5.8.3
         version: 5.9.3
@@ -1539,13 +1539,16 @@ packages:
       vue-tsc:
         optional: true
 
-  rolldown-plugin-remove-export@0.1.5:
-    resolution: {integrity: sha512-9PzXC3zJnbOyS/tjhpn/lpKHuo3r3h7DElZ0FWcCIvCFCJ4+1GmMAS8t5Qx/srpszCYudJqGwwMB3Yy/6KQNBA==}
-    engines: {node: ^20.19.0 || >=22.12.0}
+  rolldown-plugin-remove-export@1.0.0:
+    resolution: {integrity: sha512-7lvbuL0SLTrbgfyb8mNr9dl8lIkC1x+q5AD2EKZmMuZvFN/u96GKEOylvonYEDxfgKhwMzBvBHHDazI1wj5iaA==}
+    engines: {node: '>=22.12.0'}
     peerDependencies:
       rolldown: ^1.0.0
+      rollup: ^4.0.0 || ^5.0.0
     peerDependenciesMeta:
       rolldown:
+        optional: true
+      rollup:
         optional: true
 
   rolldown@1.5.1:
@@ -2853,7 +2856,7 @@ snapshots:
     transitivePeerDependencies:
       - '@yuku-toolchain/wasm'
 
-  rolldown-plugin-remove-export@0.1.5(rolldown@1.6.0):
+  rolldown-plugin-remove-export@1.0.0(rolldown@1.6.0):
     optionalDependencies:
       rolldown: 1.6.0
 

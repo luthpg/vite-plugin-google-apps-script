@@ -22,7 +22,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        node-version: [24, 26]
+        node-version: [22, 24, 26]
 
     steps:
       - name: Checkout
@@ -51,7 +51,8 @@ jobs:
           PACK_JSON="$(npm pack --dry-run --json --ignore-scripts)"
           node -e '
             const data = JSON.parse(process.argv[1]);
-            const files = data[0].files.map((f) => f.path);
+            const pkg = Array.isArray(data) ? data[0] : Object.values(data)[0];
+            const files = pkg.files.map((f) => f.path);
             const forbidden = files.filter((p) =>
               p === "AGENTS.md" ||
               p.startsWith(".ai/") ||
@@ -67,5 +68,52 @@ jobs:
               console.error("Forbidden files found in npm tarball:", forbidden);
               process.exit(1);
             }
+            const required = [
+              "dist/index.mjs",
+              "dist/index.cjs",
+              "dist/index.d.mts",
+              "dist/index.d.cts",
+              "LICENSE",
+              "package.json",
+              "README.md",
+            ];
+            const missing = required.filter((p) => !files.includes(p));
+            if (missing.length > 0) {
+              console.error("Required files missing from npm tarball:", missing);
+              process.exit(1);
+            }
             console.log("Tarball clean (" + files.length + " files).");
           ' "$PACK_JSON"
+
+  vite-compat:
+    name: CI (Vite ${{ matrix.vite-version }})
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    strategy:
+      fail-fast: false
+      matrix:
+        vite-version: ['6', '7']
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Setup pnpm
+        uses: pnpm/action-setup@v6.1.1
+
+      - name: Setup Node.js 24
+        uses: actions/setup-node@v7.2.0
+        with:
+          node-version: 24
+          cache: pnpm
+
+      - name: Install dependencies
+        run: pnpm install --frozen-lockfile
+
+      - name: Install Vite ${{ matrix.vite-version }}
+        run: pnpm add -D vite@${{ matrix.vite-version }}
+
+      - name: Run tests with Vite ${{ matrix.vite-version }}
+        run: pnpm run test

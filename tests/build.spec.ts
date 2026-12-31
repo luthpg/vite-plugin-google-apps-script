@@ -1,5 +1,13 @@
-import { build, createLogger, type Plugin } from 'vite';
+import { build, createLogger, type Plugin, version as viteVersion } from 'vite';
 import { gas } from '../src/index';
+
+const viteMajor = Number.parseInt(viteVersion, 10);
+
+function bundlerOptions(options: Record<string, unknown>) {
+  return viteMajor >= 8
+    ? { rolldownOptions: options }
+    : { rollupOptions: options };
+}
 
 type VirtualFiles = Record<string, string>;
 
@@ -27,7 +35,7 @@ function virtualFsPlugin(files: VirtualFiles): Plugin {
   };
 }
 
-describe('Vite 8 (Rolldown) 実ビルド統合テスト', () => {
+describe('Vite 実ビルド統合テスト', () => {
   it('デフォルト設定で Unicode エスケープ・コメント除去・URL保持・スクリプトレット保護が行われること', async () => {
     const logs: Array<{ level: string; message: string }> = [];
     const files: VirtualFiles = {
@@ -50,15 +58,15 @@ describe('Vite 8 (Rolldown) 実ビルド統合テスト', () => {
       logLevel: 'silent',
       build: {
         write: false,
-        rolldownOptions: {
+        ...bundlerOptions({
           input: '/virtual/entry.ts',
           output: {
             banner: '/*! @license https://license.example.com/MIT */',
           },
-          onLog(level, log) {
+          onLog(level: string, log: { message: string }) {
             logs.push({ level, message: log.message });
           },
-        },
+        }),
       },
       plugins: [virtualFsPlugin(files), gas()],
     });
@@ -112,12 +120,12 @@ describe('Vite 8 (Rolldown) 実ビルド統合テスト', () => {
         terserOptions: {
           compress: { drop_console: true },
         },
-        rolldownOptions: {
+        ...bundlerOptions({
           input: '/virtual/entry.ts',
           output: {
             banner: '/*! @license KeepThisLicense */',
           },
-        },
+        }),
       },
       plugins: [
         virtualFsPlugin(files),
@@ -163,12 +171,12 @@ describe('Vite 8 (Rolldown) 実ビルド統合テスト', () => {
         terserOptions: {
           output: { comments: 'some' },
         },
-        rolldownOptions: {
+        ...bundlerOptions({
           input: '/virtual/entry.ts',
           output: {
             banner: '/*! @license OutputOptionLicense */',
           },
-        },
+        }),
       },
       plugins: [
         virtualFsPlugin(files),
@@ -208,9 +216,9 @@ describe('Vite 8 (Rolldown) 実ビルド統合テスト', () => {
       logLevel: 'silent',
       build: {
         write: false,
-        rolldownOptions: {
+        ...bundlerOptions({
           input: '/virtual/entry.ts',
-        },
+        }),
       },
       plugins: [
         virtualFsPlugin(files),
@@ -260,9 +268,9 @@ describe('Vite 8 (Rolldown) 実ビルド統合テスト', () => {
       logLevel: 'silent',
       build: {
         write: false,
-        rolldownOptions: {
+        ...bundlerOptions({
           input: '/virtual/entry.ts',
-        },
+        }),
       },
       plugins: [virtualFsPlugin(files), gas(), mockSingleFile],
     });
@@ -301,9 +309,9 @@ describe('Vite 8 (Rolldown) 実ビルド統合テスト', () => {
       customLogger,
       build: {
         write: false,
-        rolldownOptions: {
+        ...bundlerOptions({
           input: '/virtual/entry.ts',
-        },
+        }),
       },
       plugins: [virtualFsPlugin(files), mockSingleFile, gas()],
     });
@@ -311,5 +319,51 @@ describe('Vite 8 (Rolldown) 実ビルド統合テスト', () => {
     expect(
       warnings.some((w) => w.includes('gas() before viteSingleFile()')),
     ).toBe(true);
+  });
+
+  it('クォートを含むスクリプトレットはビルド警告を出しエスケープ破損させないこと', async () => {
+    const warnings: string[] = [];
+    const customLogger = createLogger('warn');
+    customLogger.warn = (msg) => {
+      warnings.push(msg);
+    };
+
+    const files: VirtualFiles = {
+      '/virtual/entry.ts': `
+        const unsafe = "<?= getProp('key') ?>";
+        const safe = "<?!= serverValue ?>";
+        console.log(unsafe, safe);
+      `,
+    };
+
+    const result = await build({
+      customLogger,
+      build: {
+        write: false,
+        ...bundlerOptions({
+          input: '/virtual/entry.ts',
+          onLog(level: string, log: { message: string }) {
+            if (level === 'warn') {
+              warnings.push(log.message);
+            }
+          },
+        }),
+      },
+      plugins: [virtualFsPlugin(files), gas()],
+    });
+
+    const outputs = getOutputs(result);
+    const jsChunk = outputs.find((item) => item.type === 'chunk');
+    expect(jsChunk).toBeDefined();
+    if (jsChunk == null || jsChunk.type !== 'chunk') {
+      throw new Error('Expected JS output chunk');
+    }
+
+    expect(warnings.some((w) => w.includes('quotes or backslashes'))).toBe(
+      true,
+    );
+    expect(jsChunk.code).not.toContain("getProp(\\'key\\')");
+    expect(jsChunk.code).toContain("getProp('key')");
+    expect(jsChunk.code).toContain("'<?!= serverValue ?>'");
   });
 });

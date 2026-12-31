@@ -16,7 +16,7 @@
     "@vitejs/plugin-vue": "^6.1.2",
     "@vue/tsconfig": "^0.9.1",
     "rolldown": "^1.6.0",
-    "rolldown-plugin-remove-export": "^0.1.5",
+    "rolldown-plugin-remove-export": "^1.0.0",
     "typescript": "^5.8.3",
     "vite": "^8.4.5",
     "vite-plugin-google-apps-script": "workspace:*",

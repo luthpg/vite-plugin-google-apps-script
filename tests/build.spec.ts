@@ -1,4 +1,10 @@
-import { build, createLogger, type Plugin, version as viteVersion } from 'vite';
+import {
+  build,
+  createLogger,
+  type InlineConfig,
+  type Plugin,
+  version as viteVersion,
+} from 'vite';
 import { gas } from '../src/index';
 
 const viteMajor = Number.parseInt(viteVersion, 10);
@@ -7,6 +13,12 @@ function bundlerOptions(options: Record<string, unknown>) {
   return viteMajor >= 8
     ? { rolldownOptions: options }
     : { rollupOptions: options };
+}
+
+function legacyEsbuildConfig(): Partial<InlineConfig> {
+  return viteMajor < 8
+    ? ({ esbuild: { legalComments: 'inline' } } as Partial<InlineConfig>)
+    : {};
 }
 
 type VirtualFiles = Record<string, string>;
@@ -56,6 +68,7 @@ describe('Vite 実ビルド統合テスト', () => {
 
     const result = await build({
       logLevel: 'silent',
+      ...legacyEsbuildConfig(),
       build: {
         write: false,
         ...bundlerOptions({
@@ -115,6 +128,7 @@ describe('Vite 実ビルド統合テスト', () => {
 
     const result = await build({
       logLevel: 'silent',
+      ...legacyEsbuildConfig(),
       build: {
         write: false,
         terserOptions: {
@@ -166,6 +180,7 @@ describe('Vite 実ビルド統合テスト', () => {
 
     const result = await build({
       logLevel: 'silent',
+      ...legacyEsbuildConfig(),
       build: {
         write: false,
         terserOptions: {

@@ -36,6 +36,9 @@ Install the required packages:
 npm install -D vite vite-plugin-singlefile vite-plugin-google-apps-script
 ```
 
+> [!TIP]
+> In package managers with strict non-hoisted `node_modules` (such as pnpm by default), Vite may fail to resolve `terser` from this plugin's dependencies. If that happens, install `terser` directly as a dev dependency (e.g. `pnpm add -D terser`).
+
 ## Usage
 
 ```ts
@@ -99,10 +102,15 @@ export default defineConfig({
 });
 ```
 
-### Notes
+### Notes & Limitations
 
-- **Writing GAS scriptlets**: Wrap scriptlets in double quotes in your source code (e.g., `const data = "<?!= payload ?>";`) so the default replacement rule converts them safely to `'<?!= payload ?>'`.
-- **Disabling minification**: Setting `minify: { useTerserMinify: false }` sets `build.minify = false` and skips `terserOptions` injection. Keep in mind that `format.ascii_only: true` protection is also disabled while debugging.
+- **Writing GAS scriptlets**: Wrap scriptlets in double quotes in your source code (e.g., `const data = "<?!= payload ?>";`) so the default replacement rule converts them safely to `'<?!= payload ?>'`. Scriptlets whose body contains quotes (`'`, `"`) or backslashes (`\`) (e.g., `"<?= getProp('key') ?>"`) are **not** converted and emit a build warning, because escaping quotes inside a scriptlet causes a server-side `SyntaxError` in `HtmlTemplate.evaluate()`. Move string literals or complex logic into a server-side GAS helper function (e.g., `"<?= getMyProp() ?>"`).
+- **Minifier override behavior**: With `useTerserMinify: true` (default), `build.minify` is forced to `'terser'`. Overriding `'esbuild'` or `'oxc'` emits a warning, while other values (including `build.minify: false` or `true`) are overwritten without warning. To disable minification for debugging, set `minify: { useTerserMinify: false }` (note that `format.ascii_only: true` protection is also disabled).
+- **`generateBundle` replacements, sourcemaps, and worker chunks**: Replacement rules mutate `output.code` directly in `generateBundle` without updating sourcemaps, so sourcemap mappings may drift if string lengths change. Replacements also target emitted JS chunks in the main bundle and do not transform separate Web Worker sub-bundles.
+- **GAS `HtmlTemplate.evaluate()` & `IFRAME` sandbox constraints**:
+  - While Terser escapes `</script>`, literal `<?` or `?>` sequences inside inline JS strings or regular expressions can still be misinterpreted by `createTemplateFromFile().evaluate()`'s scriptlet parser.
+  - Blob URL-based Web Workers are restricted under GAS's `IFRAME` sandbox / null-origin policy, so avoid setups that rely on Worker chunks.
+  - `localStorage`, `sessionStorage`, and `IndexedDB` are affected by third-party `IFRAME` and Storage Partitioning restrictions; persist application state on the server side (e.g. `PropertiesService`) via `google.script.run`.
 
 ## Migration Guide (v0.5 -> v1.0)
 

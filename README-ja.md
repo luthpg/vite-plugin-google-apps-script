@@ -34,6 +34,9 @@ Google Apps Script で `HtmlService.createTemplateFromFile().evaluate()` を通�
 npm install -D vite vite-plugin-singlefile vite-plugin-google-apps-script
 ```
 
+> [!TIP]
+> pnpm の既定設定など hoist が無効な環境では、Vite が本プラグイン配下の `terser` を解決できない場合があります。その場合はプロジェクト側へ `terser` を直接 devDependencies としてインストールしてください（例: `pnpm add -D terser`）。
+
 ## 使い方
 
 ```ts
@@ -97,10 +100,15 @@ export default defineConfig({
 });
 ```
 
-### 注意点
+### 注意点・制約
 
-- **スクリプトレットの記述方法**: ソースコード内ではダブルクォートで囲んで記述してください（例: `const data = "<?!= payload ?>";`）。既定の置換ルールにより安全なシングルクォート形式（`'<?!= payload ?>'`）へ変換されます。
-- **圧縮の無効化**: `minify: { useTerserMinify: false }` を指定すると `build.minify = false` となり `terserOptions` の注入も行われません。デバッグ用途に留め、本番ビルドでは既定のまま利用してください。
+- **スクリプトレットの記述方法**: ソースコード内ではダブルクォートで囲んで記述してください（例: `const data = "<?!= payload ?>";`）。既定の置換ルールにより安全なシングルクォート形式（`'<?!= payload ?>'`）へ変換されます。なお、スクリプトレット本体にクォート（`'` / `"`）やバックスラッシュ（`\`）を含む場合（例: `"<?= getProp('key') ?>"`）は、`HtmlTemplate.evaluate()` がブラウザの JS 解釈より先にサーバー側 JS として評価して構文エラーになるのを防ぐため変換せずビルド警告を出します。文字列引数や複雑な式は GAS サーバー側のヘルパー関数へ切り出してください（例: `"<?= getMyProp() ?>"`）。
+- **ミニファイアの上書き挙動と無効化**: `useTerserMinify: true`（既定）では `build.minify` を `'terser'` に上書きします。`'esbuild'` / `'oxc'` 指定時は警告を出しますが、`build.minify: false` や `true` などの指定は警告なしで `'terser'` に上書きされます。デバッグ時に圧縮を無効化する場合は `minify: { useTerserMinify: false }` を指定してください（このとき `terserOptions` の注入と `format.ascii_only: true` 保護も無効になります）。
+- **`generateBundle` 置換時の `sourcemap` と Worker チャンク**: 置換ルールは `generateBundle` で `output.code` を直接書き換えるため、文字列長が変わる置換では `sourcemap` の位置対応がずれる場合があります。また、置換対象はメインバンドルの出力 JS チャンクのみであり、個別の Web Worker サブバンドルには適用されません。
+- **GAS `HtmlTemplate.evaluate()` と `IFRAME` サンドボックス制約**:
+  - `</script>` は Terser 側でエスケープされますが、インライン JS の文字列リテラルや正規表現内に `<?` / `?>` が含まれると、`createTemplateFromFile().evaluate()` のスクリプトレットパーサーが誤認する可能性があります。
+  - Blob URL 経由の Web Worker は GAS の `IFRAME` サンドボックス / null オリジン制約により制限されるため、Worker チャンク生成を伴う構成は避けてください。
+  - `localStorage` / `sessionStorage` / `IndexedDB` はサードパーティ `IFRAME` および Storage Partitioning 制限の影響を受けるため、データ永続化は `google.script.run` 経由でサーバー側（`PropertiesService` 等）で行う構成を前提にしてください。
 
 ## 移行ガイド（v0.5 → v1.0）
 

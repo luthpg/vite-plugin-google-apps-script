@@ -3,11 +3,6 @@ import type { PluginOption } from 'vite';
 export type ReplaceRule =
   | {
       from: string | RegExp;
-      to?: string;
-      replacer?: (substring: string, ...args: string[]) => string;
-    }
-  | {
-      from: string | RegExp;
       to: string;
       replacer?: never;
     }
@@ -17,13 +12,33 @@ export type ReplaceRule =
       replacer: (substring: string, ...args: string[]) => string;
     };
 
+const GAS_SCRIPTLET_IN_DOUBLE_QUOTES_PATTERN =
+  '"(<\\?!{0,1}={0,1}(?:\\\\.|[^"\\\\\\r\\n\\u2028\\u2029])+?\\?>)"';
+
+const UNSAFE_SCRIPTLET_CHAR_RE = /['"\\]/;
+
+const pluginName = 'vite:replace-particular-expression';
+
+function createScriptletReplaceRule(
+  onWarn?: (message: string) => void,
+): ReplaceRule {
+  return {
+    from: new RegExp(GAS_SCRIPTLET_IN_DOUBLE_QUOTES_PATTERN, 'g'),
+    replacer: (match, body) => {
+      if (UNSAFE_SCRIPTLET_CHAR_RE.test(body)) {
+        onWarn?.(
+          `[plugin ${pluginName}] Skipped converting GAS scriptlet containing quotes or backslashes: ${match}. GAS HtmlTemplate.evaluate() evaluates scriptlets as server-side JS before browser parsing, so escaping quotes inside a scriptlet causes a SyntaxError. Move string literals or complex expressions into a server-side helper function.`,
+        );
+        return match;
+      }
+      return `'${body}'`;
+    },
+  };
+}
+
 export const presetReplaceRules: Array<ReplaceRule> = [
   // for scriptlet of apps script
-  {
-    from: /"(<\?!{0,1}={0,1}(?:\\.|[^"\\\r\n\u2028\u2029])+?\?>)"/g,
-    replacer: (_match, body) =>
-      `'${body.replace(/\\.|'/g, (token) => (token === "'" ? "\\'" : token))}'`,
-  },
+  createScriptletReplaceRule(),
 ];
 
 export type Options = {
@@ -36,23 +51,22 @@ const defaultOptions: Required<Options> = {
   replaceRules: [],
 };
 
-const pluginName = 'vite:replace-particular-expression';
-
 export const replaceParticularExpression = (
   options?: Options,
 ): PluginOption => {
   const mergedOptions: Options = { ...defaultOptions, ...options };
-  const configs = [...(mergedOptions.replaceRules ?? [])];
-  if (mergedOptions.useDefault !== false) {
-    configs.push(...presetReplaceRules);
-  }
+  const customRules = [...(mergedOptions.replaceRules ?? [])];
+  const useDefault = mergedOptions.useDefault !== false;
+  const hasRules = customRules.length > 0 || useDefault;
+  let resolvedLogger: { warn: (msg: string) => void } | undefined;
 
   return {
     name: pluginName,
     apply: 'build',
     enforce: 'post',
     configResolved(config) {
-      if (configs.length === 0) return;
+      resolvedLogger = config.logger;
+      if (!hasRules) return;
       const singlefileIndex = config.plugins.findIndex(
         (plugin) => plugin.name === 'vite:singlefile',
       );
@@ -79,17 +93,28 @@ export const replaceParticularExpression = (
       }
     },
     generateBundle(_outputOptions, outputBundle) {
-      if (configs.length === 0) return;
+      if (!hasRules) return;
+      const warn = (message: string) => {
+        if (typeof this?.warn === 'function') {
+          this.warn(message);
+        } else {
+          resolvedLogger?.warn(message);
+        }
+      };
+      const configs: Array<ReplaceRule> = [
+        ...customRules,
+        ...(useDefault ? [createScriptletReplaceRule(warn)] : []),
+      ];
       for (const output of Object.values(outputBundle)) {
         if (output.type !== 'chunk') continue;
-        for (const { from, to, replacer } of configs) {
-          if (from instanceof RegExp) {
-            from.lastIndex = 0;
+        for (const rule of configs) {
+          if (rule.from instanceof RegExp) {
+            rule.from.lastIndex = 0;
           }
-          if (replacer != null) {
-            output.code = output.code.replace(from, replacer);
-          } else if (to != null) {
-            output.code = output.code.replace(from, to);
+          if (rule.replacer != null) {
+            output.code = output.code.replace(rule.from, rule.replacer);
+          } else {
+            output.code = output.code.replace(rule.from, rule.to);
           }
         }
       }

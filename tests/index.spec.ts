@@ -1,5 +1,5 @@
 import type { Plugin, PluginOption, ResolvedConfig, UserConfig } from 'vite';
-import { gas, type Options } from '../src/index';
+import { gas, type Options, type ReplaceRule } from '../src/index';
 import { enforceTerser } from '../src/modules/enforceTerser';
 import {
   presetReplaceRules,
@@ -357,25 +357,91 @@ describe('replaceParticularExpression plugin', () => {
     );
   });
 
-  it('本文中に未エスケープのシングルクォートを含むスクリプトレットが有効な JS 文字列へ変換されること', () => {
+  it('本文中にクォートやバックスラッシュを含むスクリプトレットは変換せず警告を出すこと', () => {
     const plugin = replaceParticularExpression() as Plugin;
     const generateBundle = getHookHandler(plugin.generateBundle);
+    const warn = vi.fn();
+    const originalCode =
+      'const a = "<?= getProp(\'key\') ?>"; const b = "<?= getProp(\\"baz\\") ?>"; const c = "<?= getPath(\'a\\\\b\') ?>"; const d = "<?!= safeValue ?>";';
     const bundle = {
       'index.js': {
         type: 'chunk' as const,
-        code: 'const a = "<?!= foo(\'bar\') ?>"; const b = "<?= foo(\\"baz\\") ?>";',
+        code: originalCode,
       },
     };
 
-    generateBundle.call({} as never, {} as never, bundle as never, false);
+    generateBundle.call({ warn } as never, {} as never, bundle as never, false);
     expect(bundle['index.js'].code).toBe(
-      "const a = '<?!= foo(\\'bar\\') ?>'; const b = '<?= foo(\\\"baz\\\") ?>';",
+      'const a = "<?= getProp(\'key\') ?>"; const b = "<?= getProp(\\"baz\\") ?>"; const c = "<?= getPath(\'a\\\\b\') ?>"; const d = \'<?!= safeValue ?>\';',
     );
-    // 生成コードが有効な JS として評価され、元の文字列値を保持すること
-    const evaluated = new Function(
-      `${bundle['index.js'].code} return [a, b];`,
-    )();
-    expect(evaluated).toEqual(["<?!= foo('bar') ?>", '<?= foo("baz") ?>']);
+    expect(warn).toHaveBeenCalledTimes(3);
+    expect(warn.mock.calls[0][0]).toContain('quotes or backslashes');
+    expect(warn.mock.calls[0][0]).toContain("getProp('key')");
+    expect(warn.mock.calls[1][0]).toContain('getProp(\\"baz\\")');
+    expect(warn.mock.calls[2][0]).toContain("getPath('a\\\\b')");
+
+    // presetReplaceRules を直接呼び出した場合も安全にスキップされること
+    const presetRule = presetReplaceRules[0];
+    expect(presetRule.replacer).toBeTypeOf('function');
+    if (presetRule.replacer != null) {
+      expect(
+        'const a = "<?= getProp(\'key\') ?>";'.replace(
+          presetRule.from,
+          presetRule.replacer,
+        ),
+      ).toBe('const a = "<?= getProp(\'key\') ?>";');
+    }
+  });
+
+  it('置換後のスクリプトレット部分単体が GAS サーバー側 JS として構文エラーにならないこと', () => {
+    const plugin = replaceParticularExpression() as Plugin;
+    const generateBundle = getHookHandler(plugin.generateBundle);
+    const warn = vi.fn();
+    const bundle = {
+      'index.js': {
+        type: 'chunk' as const,
+        code: 'const a = "<?!= JSON.stringify(payload) ?>"; const b = "<?= getValue(1, 2) ?>"; const c = "<? const x = 1; ?>";',
+      },
+    };
+
+    generateBundle.call({ warn } as never, {} as never, bundle as never, false);
+    expect(warn).not.toHaveBeenCalled();
+
+    const converted = bundle['index.js'].code;
+    // 1. バンドル出力自体が有効な JS であること
+    expect(() => new Function(converted)).not.toThrow();
+
+    // 2. 置換された各スクリプトレット部分単体を GAS HtmlTemplate.evaluate() と同様に JS として構文検証すること
+    const scriptlets = [...converted.matchAll(/'(<\?(!?=)?([\s\S]+?)\?>)'/g)];
+    expect(scriptlets).toHaveLength(3);
+    for (const [, , prefix, body] of scriptlets) {
+      if (prefix === '=' || prefix === '!=') {
+        expect(() => new Function(`return (${body});`)).not.toThrow();
+      } else {
+        expect(() => new Function(body)).not.toThrow();
+      }
+    }
+  });
+
+  it('ReplaceRule 型が to と replacer の排他的必須を強制すること', () => {
+    const validTo: ReplaceRule = { from: '__A__', to: 'B' };
+    const validReplacer: ReplaceRule = {
+      from: /__A__/g,
+      replacer: () => 'B',
+    };
+    // @ts-expect-error to と replacer の両方を省略することはできない
+    const invalidMissing: ReplaceRule = { from: '__A__' };
+    // @ts-expect-error to と replacer の両方を同時に指定することはできない
+    const invalidBoth: ReplaceRule = {
+      from: '__A__',
+      to: 'B',
+      replacer: () => 'C',
+    };
+
+    expect(validTo.from).toBe('__A__');
+    expect(validReplacer.from).toBeInstanceOf(RegExp);
+    expect(invalidMissing.from).toBe('__A__');
+    expect(invalidBoth.from).toBe('__A__');
   });
 
   it('改行を含むタグ付きテンプレート内の raw 値は誤置換せず保持されること', () => {
